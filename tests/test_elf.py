@@ -331,3 +331,80 @@ def test_checksec_cross_validate_execstack_with_readelf(sec):
     flags = line.split()[6]  # GNU_STACK 0x0 0x0 0x0 0x0 0x0 RWE 0x10 → 第 7 列
     s = sec("dyn_execstack")
     assert ("E" in flags) == bool(s["gnu_stack_flags"] & 0x1) == (s["nx"] == "disabled")
+
+
+# ── RELR 打包重定位（2026-12-02 白银 M3.3②；期望值 = readelf 2.44 实采快照
+#    + 手工位图解码预演（R71：0x18/8=3 entries，1+4+9=14 locations））──
+
+DYR_REL = f"{FIX}/dyn_relr"  # make_relr_sample.py 可再生（-z pack-relative-relocs）
+DYR_EXPECT = {0x3d88, 0x3d90, 0x3d98, 0x3da0, 0x3da8, 0x4028,
+              0x4040, 0x4048, 0x4050, 0x4058, 0x4060, 0x4068, 0x4070, 0x4078}
+
+
+def test_relr_pure_decode_bitmap_rules():
+    """decode_relr_entries 纯函数单测（不依赖二进制）：位图四规则。
+    偶字=地址且 base=addr+8；位图 bit i（1..63）→ base+(i-1)*8；位图后 base+=63*8。"""
+    from binowl.elf import decode_relr_entries
+    assert decode_relr_entries([0x1000]) == [0x1000]
+    # 位图 0x7 = bit0 标记 + bit1、bit2 → base+0、base+8（(i-1)*8 约定，非 bit 序号直乘）；
+    # 注意 0x6=0b110 是偶字（当地址）——首版测试向量算术错被本单测抓出，留此注记
+    assert decode_relr_entries([0x1000, 0x7]) == [0x1000, 0x1008, 0x1010]
+    # 位图后 base += 0x1F8：下一偶字 0x2000 自身即地址（base 语义已隔离）
+    assert decode_relr_entries([0x1000, 0x7, 0x2000]) == \
+        [0x1000, 0x1008, 0x1010, 0x2000]
+    # dyn_relr 真实三字（0x3d88 偶 / 0x1f 位图 4 条 / 0xff200001 位图 9 条）
+    addrs = decode_relr_entries([0x3D88, 0x1F, 0xFF200001])
+    assert len(addrs) == 14
+    assert addrs[:5] == [0x3D88, 0x3D90, 0x3D98, 0x3DA0, 0x3DA8]
+    assert 0x4028 in addrs and addrs[-1] == 0x4078
+
+
+def test_relr_fixture_parse_and_anchor():
+    """dyn_relr：DT_RELR 动态段路线解码 3 entries / 14 locations，地址集合与
+    readelf 2.44 实采快照全等；SHT_RELR=19 常量经节表类型串反证。"""
+    r = parse(DYR_REL)
+    rr = r["relr"]
+    assert rr is not None
+    assert rr["n_entries"] == 3 and rr["n_locations"] == 14
+    assert rr["entsize"] == 8 and rr["size"] == 24
+    assert rr["section"] == ".relr.dyn"
+    assert set(rr["addresses"]) == DYR_EXPECT and len(rr["addresses"]) == 14
+    # SHT_RELR=19 常量实证：节表类型串恰渲染为 RELR（常量错位 → 该断言先红，R16）
+    assert any(s[0] == ".relr.dyn" and s[1] == "RELR" for s in r["sections"])
+    # 打包后 .rela.dyn 仍留 5 条 GLOB_DAT（非 RELATIVE 类不打包——结构事实）
+    rela_dyn = next(rl for rl in r["relocations"] if rl[0] == ".rela.dyn")
+    assert len(rela_dyn[2]) == 5
+
+
+def test_relr_negative_samples(ls, pie):
+    """无 RELR 样本（dyn_ls/dyn_pie 等未开打包）relr 为 None 不崩——防御路径。"""
+    assert ls["relr"] is None
+    assert pie["relr"] is None
+
+
+@pytest.mark.skipif(not shutil.which("readelf"), reason="readelf not available")
+def test_relr_cross_validate_with_readelf():
+    """活体对拍：readelf -rW 锚点行「contains 3 entries which relocate 14
+    locations」计数与 binowl 解码一致（readelf 2.44 表格版显示；老版本显示
+    格式不同时按 R54 显式 skip，不降级断言）。"""
+    out = subprocess.run(["readelf", "-rW", DYR_REL],
+                        capture_output=True, text=True).stdout
+    anchor = [l for l in out.splitlines() if "which relocate" in l]
+    if not anchor:
+        pytest.skip("readelf RELR display format unsupported (R54 版本差异)")
+    assert "contains 3 entries which relocate 14 locations" in anchor[0]
+    rr = parse(DYR_REL)["relr"]
+    assert rr["n_entries"] == 3 and rr["n_locations"] == 14
+
+
+def test_relr_cli_render_anchor():
+    """CLI 渲染回归（A5 入套件）：binowl 输出含 readelf 锚点风格双计数行 +
+    逐地址展开行 ×14（Info 恒 8 = 无符号 RELATIVE 语义）。"""
+    p = subprocess.run([sys.executable, "-m", "binowl.cli", DYR_REL],
+                       capture_output=True, text=True)
+    assert p.returncode == 0
+    assert ("Relocation section '.relr.dyn' at offset 0x600 contains 3 entries "
+            "which relocate 14 locations:") in p.stdout
+    lines = [l for l in p.stdout.splitlines() if "R_X86_64_RELATIVE" in l]
+    assert len(lines) == 14
+    assert all("  0000000000000008 " in l for l in lines)  # Info 列恒 8

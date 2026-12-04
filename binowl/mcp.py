@@ -14,6 +14,7 @@ import sys
 
 from . import elf, pe
 from .cli import detect_format
+from .elf import pflags_str
 
 # 支持的 MCP 协议版本（新→旧）；客户端版本在列表内则回显，否则回最新
 SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
@@ -47,12 +48,6 @@ def _detect(path):
     if fmt is None:
         raise ToolError("无法识别的格式（非 ELF / 非 PE）: %s" % path)
     return fmt
-
-
-def pflags_str(f):
-    """p_flags → readelf 风格：R / R E / RW / RW E"""
-    return (("R" if f & 4 else "") + ("W" if f & 2 else "")
-            + (" E" if f & 1 else "")).strip()
 
 
 # ── 工具实现（纯函数，返回 dict；供 tools/call 与直接复用） ──────────

@@ -18,6 +18,14 @@ import re
 import struct
 import sys
 
+MODULE_META = {
+    "key": "fingerprint",
+    "title": "净室指纹（壳家族/编译器/stripped）+ 反调试线索",
+    "since": "2026-11-16",
+    "cli_key": "fp",
+    "deps": [],
+}
+
 UPX_MAGIC = b"UPX!"
 UPX_INFO = b"$Info: This file is packed with the UPX"
 UPX_ID = re.compile(rb"\$Id: UPX (\d+\.\d+) ")
@@ -52,6 +60,13 @@ def _elf_upx(data):
     return None, None, []
 
 
+def _shname(strtab, name_off):
+    """节头名字：strtab 内从 name_off 到 \\0 截断，ASCII 解码（容错 replace）。
+    2026-11-30 去冗余：原 _elf_comment_and_symtab / _elf_exec_sections 各持一份同名闭包。"""
+    e = strtab.index(b"\x00", name_off)
+    return strtab[name_off:e].decode("ascii", "replace")
+
+
 def _elf_comment_and_symtab(data):
     """净室自读节表：返回 (.comment 首条串|None, has_symtab|None)
     shnum==0 → (None, None)。独立于 elf.parse，判据零依赖深解析器。"""
@@ -70,13 +85,9 @@ def _elf_comment_and_symtab(data):
     sn_off, sn_size = shdrs[e_shstrndx][2], shdrs[e_shstrndx][3]
     strtab = data[sn_off:sn_off + sn_size]
 
-    def name_of(sh):
-        e = strtab.index(b"\x00", sh[0])
-        return strtab[sh[0]:e].decode("ascii", "replace")
-
     comment, has_symtab = None, False
     for sh in shdrs:
-        nm = name_of(sh)
+        nm = _shname(strtab, sh[0])
         if nm == ".comment" and comment is None:
             blob = data[sh[2]:sh[2] + sh[3]]
             comment = blob.split(b"\x00")[0].decode("ascii", "replace")
@@ -146,11 +157,7 @@ def _elf_exec_sections(data):
     sn = shdrs[e_shstrndx]
     strtab = data[sn[4]:sn[4] + sn[5]]
 
-    def name_of(sh):
-        e = strtab.index(b"\x00", sh[0])
-        return strtab[sh[0]:e].decode("ascii", "replace")
-
-    return [(name_of(s), s[3], s[4], s[5]) for s in shdrs
+    return [(_shname(strtab, s[0]), s[3], s[4], s[5]) for s in shdrs
             if s[1] != 8 and s[2] & 0x4]  # 非 NOBITS ∧ EXECINSTR
 
 

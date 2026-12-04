@@ -10,7 +10,8 @@ import sys
 SH_TYPES = {0: "NULL", 1: "PROGBITS", 2: "SYMTAB", 3: "STRTAB", 4: "RELA",
             5: "HASH", 6: "DYNAMIC", 7: "NOTE", 8: "NOBITS", 9: "REL",
             10: "SHLIB", 11: "DYNSYM", 14: "INIT_ARRAY", 15: "FINI_ARRAY",
-            17: "GROUP", 18: "SYMTAB SHndx", 0x6ffffff6: "GNU_HASH",
+            17: "GROUP", 18: "SYMTAB SHndx", 19: "RELR",
+            0x6ffffff6: "GNU_HASH",
             0x6ffffffd: "VERDEF", 0x6ffffffe: "VERNEED", 0x6fffffff: "VERSYM"}
 
 PT_TYPES = {0: "NULL", 1: "LOAD", 2: "DYNAMIC", 3: "INTERP", 4: "NOTE",
@@ -31,9 +32,14 @@ DT_TAGS = {0: "NULL", 1: "NEEDED", 2: "PLTRELSZ", 3: "PLTGOT", 4: "HASH",
 # 今日 RELRO 语义依赖 tag 24 精确值，错误暴露并修复。
 DT_BIND_NOW_TAG, DT_FLAGS_TAG, DT_FLAGS_1_TAG = 24, 30, 0x6ffffffb
 DF_BIND_NOW, DF_1_NOW = 0x8, 0x1  # DT_FLAGS / DT_FLAGS_1 的立即绑定位
+# RELR 打包重定位三标签（2026-12-02 M3.3② 定标：值域 readelf -d 实测对拍——
+# 预研 36/37/38 被证伪，真值 RELRSZ=35/RELR=36/RELRENT=37，R16 常量对拍律当场拦下）
+DT_RELRSZ_TAG, DT_RELR_TAG, DT_RELRENT_TAG = 35, 36, 37
+DT_TAGS.update({35: "RELRSZ", 36: "RELR", 37: "RELRENT"})
 ET_EXEC, ET_DYN = 2, 3
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
 SHT_SYMTAB, SHT_DYNSYM, SHT_RELA = 2, 11, 4
+SHT_RELR = 19  # 打包相对重定位节（.relr.dyn）
 ST_BIND = {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}
 ST_TYPE = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE"}
 # x86-64 重定位类型（本机实测覆盖：5/6/7/8/37；其余为常见静态链接类型，防御性收录）
@@ -45,8 +51,39 @@ R_TYPES = {0: "R_X86_64_NONE", 1: "R_X86_64_64", 2: "R_X86_64_PC32", 3: "R_X86_6
            41: "R_X86_64_GOTPCRELX", 42: "R_X86_64_REX_GOTPCRELX"}
 
 
+def pflags_str(f):
+    """ELF p_flags(R=4/W=2/X=1) → readelf 风格 "R" / "RW" / "RW E"（缺位字符不出现，strip 收尾）。
+    map/memory 视图与 mcp/tool_map 共用此单一实现（2026-11-30 去冗余：原两处同体重复）。"""
+    return (("R" if f & 4 else "") + ("W" if f & 2 else "")
+            + (" E" if f & 1 else "")).strip()
+
+
+def decode_relr_entries(entries):
+    """RELR 打包表 → 展开的重定位地址列表（位图四规则，纯函数）。
+
+    entries = 逐个 Elf64_Relr 字（整数列表，调用方负责按端序解包）。
+    规则（VoidTrace 原文级 + dyn_relr 实测定标 2026-12-02）：
+      偶字（bit0=0）= 地址：本条即重定位地址，且 base = addr + 8；
+      奇字（bit0=1）= 位图：bit i（1..63）为 1 → 展开地址 base + (i-1)*8；
+      位图处理完后 base += 63*8（0x1F8）。
+    校准证据：dyn_relr 三字 0x3d88/0x1f/0xff200001 → 14 地址与 readelf
+    展开表全等（bit21→+0xa0 实证 (i-1)*8 约定，非 bit 序号直乘）。"""
+    addrs = []
+    base = 0
+    for e in entries:
+        if e & 1 == 0:
+            addrs.append(e)
+            base = e + 8
+        else:
+            for i in range(1, 64):
+                if e & (1 << i):
+                    addrs.append(base + (i - 1) * 8)
+            base += 63 * 8
+    return addrs
+
+
 def parse(path):
-    """解析 ELF：返回 {type, machine, entry, phdrs, sections, dynamic, symbols, relocations, security}——字段语义与 readelf 对齐（对拍证据见 artifacts/）。"""
+    """解析 ELF：返回 {type, machine, entry, phdrs, sections, dynamic, symbols, relocations, relr, security}——字段语义与 readelf 对齐（对拍证据见 artifacts/）。relr = DT_RELR 打包表展开（无 RELR 时 None）。"""
     data = open(path, "rb").read()
     assert data[:4] == b"\x7fELF", "not ELF"
     ei_class, ei_data = data[4], data[5]
@@ -186,6 +223,32 @@ def parse(path):
 
     relocations = parse_rela_sections()
 
+    # ---- RELR 打包重定位解码（2026-12-02 白银 M3.3②）----
+    # 路线：DT_RELR（动态段标签 35/36/37，readelf -d 实测定标）而非 SHT_RELR 节表
+    # 直查——节表可被 objcopy 剥而动态段幸存（VoidTrace 实证：strip 洗不掉 DT_RELR，
+    # objdump -R 走 BFD 节枚举所以丢条）；DT_RELR 值是 vaddr，须经 PT_LOAD 换算
+    # （R6/R69 同族：vaddr≠offset）。位图展开 = decode_relr_entries 纯函数。
+    # 节名仅 best-effort（渲染用；无节表时 None——解码不依赖节表）。
+    relr = None
+    if dynamic is not None:
+        d_map = {t: v for (t, v) in dynamic["raw"]}
+        if DT_RELR_TAG in d_map:
+            sz = d_map.get(DT_RELRSZ_TAG, 0)
+            ent = d_map.get(DT_RELRENT_TAG, 8)
+            r_off = vaddr_to_off(d_map[DT_RELR_TAG])
+            if r_off is not None and ent == 8:
+                n = sz // 8
+                words = list(struct.unpack_from(end + "%dQ" % n, data, r_off))
+                addrs = decode_relr_entries(words)
+                sec_nm = next((sec[0] for sh, sec in zip(shdrs, sections)
+                               if sh[1] == SHT_RELR), None)
+                relr = {"offset": r_off, "vaddr": d_map[DT_RELR_TAG], "size": sz,
+                        "entsize": ent, "n_entries": n,
+                        "n_locations": len(addrs), "addresses": addrs,
+                        "section": sec_nm}
+            # ent != 8 或 vaddr 不落任何 PT_LOAD → 防御性 relr=None（ELF64 恒 8；
+            # 异常表不为解码方猜，R70 区分不了的不猜）
+
     # ---- 安全态检测（2026-11-10 白银新增，checksec 语义对齐）----
     # NX：PT_GNU_STACK flags 含 X(1) → 栈可执行 → disabled；RW → enabled；
     #     段缺失 → 老内核回退栈可执行语义，保守报 disabled 并注明原因
@@ -223,7 +286,7 @@ def parse(path):
 
     return {"type": e_type, "machine": e_machine, "entry": e_entry,
             "phdrs": phdrs, "sections": sections, "dynamic": dynamic,
-            "symbols": symbols, "relocations": relocations,
+            "symbols": symbols, "relocations": relocations, "relr": relr,
             "security": security}
 
 
@@ -281,6 +344,18 @@ def main(argv=None):
                 print("%016x  %016x %-21s %016x %s + %d" % (o, info, tname, sv, sn, ad))
             else:
                 print("%016x  %016x %-21s %x" % (o, info, tname, ad))
+
+    # RELR 打包重定位（2026-12-02 M3.3②；readelf 锚点风格双计数行 + 逐地址展开行，
+    # Info 列恒 8 = readelf 展开表语义：无符号 RELATIVE）
+    rr = r.get("relr")
+    if rr:
+        print("\nRelocation section '%s' at offset 0x%x contains %d entries "
+              "which relocate %d locations:" %
+              (rr["section"] or ".relr.dyn", rr["offset"],
+               rr["n_entries"], rr["n_locations"]))
+        print("%-18s %-18s %-21s" % ("Offset", "Info", "Type"))
+        for a in rr["addresses"]:
+            print("%016x  %016x %-21s" % (a, 8, "R_X86_64_RELATIVE"))
 
 
 if __name__ == "__main__":

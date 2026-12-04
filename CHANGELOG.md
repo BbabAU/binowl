@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Module protocol BMP v1 (`PROTOCOL.md`)** — plug-in architecture for the
+  package: every functional module self-describes via a `MODULE_META` dict
+  (the single registration point), `binowl/registry.py` discovers modules by
+  file-system scan (defensive loading, a broken module degrades instead of
+  crashing), and `tests/test_protocol.py` machine-checks the contract
+  (conformance all-PASS = attach is legal). Introspection:
+  `python3 -m binowl.registry`. Attaching or detaching a module requires no
+  kernel edits; detached modules' tests are skipped with a stated reason.
+- **`binowl iat <file> [--repair OUT]`** — PE import-table view at the thunk
+  level. For every `IMAGE_IMPORT_DESCRIPTOR`, walks the twin tables —
+  ILT (`OriginalFirstThunk`, names) and IAT (`FirstThunk`, loader-resolved
+  addresses) — and classifies each entry: `UNBOUND` (IAT == ILT on disk,
+  loader will refill), `MISMATCH` (bound / packer-rewritten / dump residue —
+  statically indistinguishable, stated as such), `NOILT` (ILT erased, state
+  honestly unavailable). `--repair OUT` writes ILT values back into the IAT —
+  a static byte-level unbound-state restore (the post-unpack "unwind IAT"
+  step in miniature), never executing the file. New module `binowl.iat`
+  (`parse_iat`, `repair_iat`, `render`); self-constructed three-state
+  fixtures (`iat_bound.exe` / `iat_hijack.exe`, regenerable via
+  `tests/make_iat_samples.py`) + cross-validation against `pefile`
+  (`DIRECTORY_ENTRY_IMPORT`, 64/64 functions on a real launcher sample;
+  `pefile`'s `imp.address` is a VA, compared after subtracting `ImageBase`).
 - **`binowl map <file> [--to-offset ADDR]...`** — static memory-map view.
   ELF: every `PT_LOAD` with its file-backed range, zero-fill tail (`.bss`),
   page range and page-level overlaps. PE: header region and every section
@@ -15,6 +37,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   zero-filled or unmapped addresses instead of a made-up offset.
 - New module `binowl.map` (`elf_memory_map`, `elf_vaddr_to_offset`,
   `pe_memory_map`, `pe_rva_to_offset`).
+- New module `binowl.runtime` (Linux) — runtime load-address diffing:
+  `spawn_stopped(path)` forks + execs under `PTRACE_TRACEME` and leaves the
+  child stopped right after exec (kernel mapping done, no user code run), so
+  `/proc/<pid>/maps` can be read without races; `read_maps` / `parse_maps`;
+  `elf_runtime_diff` cross-checks every file-backed `PT_LOAD` against the
+  kernel rows (consistent load base — non-zero for PIE, zero for non-PIE,
+  per-page offset and permission equality). A CLI wrapper is planned for the
+  M3.2 milestone; today the API is module-level only.
 - `elf.parse()` program-header tuples now carry `p_memsz` as a 6th field.
 
 ### Fixed

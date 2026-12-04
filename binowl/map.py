@@ -10,19 +10,21 @@
          相邻 LOAD 的页级重叠如实上报（overlaps），不判对错。
 """
 import argparse
-import os
 import sys
 
+MODULE_META = {
+    "key": "map",
+    "title": "内存映射视图 + 地址换算（ELF LOAD/PE 节）",
+    "since": "2026-11-24",
+    "cli_key": "map",
+    "deps": [],
+}
+
 from . import elf, pe
-from .cli import detect_format
+from .cli import resolve_format
+from .elf import pflags_str
 
 PAGE = 0x1000
-
-
-def pflags_str(f):
-    """p_flags → readelf 风格：R / R E / RW / RW E（与 mcp.pflags_str 同义；map 只依赖 elf/pe，不反向依赖 mcp）。"""
-    return (("R" if f & 4 else "") + ("W" if f & 2 else "")
-            + (" E" if f & 1 else "")).strip()
 
 
 def elf_memory_map(r):
@@ -131,16 +133,8 @@ def main(argv=None):
     ap.add_argument("--to-offset", metavar="ADDR", action="append", default=[],
                     help="ELF 虚拟地址 / PE RVA（支持 0x 前缀），可重复；输出文件偏移或 <no file backing>")
     args = ap.parse_args(argv)
-    if not os.path.exists(args.file):
-        print("binowl: %s: 文件不存在" % args.file, file=sys.stderr)
-        return 2
-    try:
-        fmt = detect_format(args.file)
-    except OSError as e:
-        print("binowl: %s: 读取失败(%s)" % (args.file, e), file=sys.stderr)
-        return 2
+    fmt = resolve_format(args.file)
     if fmt is None:
-        print("binowl: %s: 无法识别的格式（非 ELF / 非 PE）" % args.file, file=sys.stderr)
         return 2
     try:
         if fmt == "elf":

@@ -32,22 +32,40 @@ def detect_format(path):
     return None
 
 
+def resolve_format(path, label="binowl", fmt_override=None):
+    """R30 文件级分诊共享段（2026-11-30 去冗余：cli/map 同体三段样板收编为一）：
+    exists → 读取 → detect_format → 无法识别，失败即打印 stderr 一行并返回 None（调用方直接 return 2）。
+    fmt_override 供 cli --format 覆写（非 auto 时跳过探测）；iat 的 pe-only 专属语义不走此 helper（消息不同构，保留原地）。"""
+    if not os.path.exists(path):
+        print("%s: %s: 文件不存在" % (label, path), file=sys.stderr)
+        return None
+    if fmt_override:
+        return fmt_override
+    try:
+        fmt = detect_format(path)
+    except OSError as e:
+        print("%s: %s: 读取失败(%s)" % (label, path, e), file=sys.stderr)
+        return None
+    if fmt is None:
+        print("%s: %s: 无法识别的格式（非 ELF / 非 PE）" % (label, path), file=sys.stderr)
+    return fmt
+
+
 def main(argv=None):
-    """统一 CLI 入口：`binowl <file>` 分诊解析 / `binowl mcp` MCP 服务器 / `binowl fp <file>` 净室指纹 / `binowl map <file>` 内存映射视图。返回进程退出码（0 成功 / 2 文件级 / 3 解析级，R30 语义分层）。"""
-    # M1.5（2026-11-15）：`binowl mcp` 启动 MCP stdio 服务器（CLI+MCP 双身份）。
+    """统一 CLI 入口：`binowl <file>` 分诊解析 / `binowl mcp` MCP 服务器 / `binowl <subcommand> <file>` 功能模块（registry 自动发现，PROTOCOL.md BMP v1）。返回进程退出码（0 成功 / 2 文件级 / 3 解析级，R30 语义分层）。"""
+    # M1.5（2026-11-15）：`binowl mcp` 启动 MCP stdio 服务器（CLI+MCP 双身份，内核传输特例 MP-0）。
     # 手动短路而非 argparse subparsers——保持单文件位置参数行为与 58 断言逐字节兼容。
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv and argv[0] == "mcp":
         from . import mcp
         return mcp.serve()
-    # M2.1（2026-11-16）：`binowl fp <file>` 净室指纹（UPX/编译器/stripped）
-    if argv and argv[0] == "fp":
-        from . import fingerprint
-        return fingerprint.main(argv[1:])
-    # M3.1（2026-11-24）：`binowl map <file>` 内存映射视图 + 地址换算
-    if argv and argv[0] == "map":
-        from . import map as _map
-        return _map.main(argv[1:])
+    # BMP v1（2026-12-01，PROTOCOL.md MP-2）：功能子命令由 registry 自动发现分发——
+    # 模块自带 MODULE_META 即接入（原 fp/map/iat 三个手工分发块收编），删模块即拆卸，内核零修改。
+    if argv and not argv[0].startswith("-"):
+        from .registry import resolve_subcommand
+        entry = resolve_subcommand(argv[0])
+        if entry is not None:
+            return entry["_mod"].main(argv[1:])
     ap = argparse.ArgumentParser(
         prog="binowl.cli",
         description="binowl 统一入口：自动识别 ELF/PE 并输出分诊解析报告")
@@ -56,17 +74,9 @@ def main(argv=None):
                     help="强制指定格式（默认 auto：magic 字节自动识别）")
     args = ap.parse_args(argv)
 
-    if not os.path.exists(args.file):
-        print("binowl: %s: 文件不存在" % args.file, file=sys.stderr)
-        return 2
-    try:
-        fmt = args.format if args.format != "auto" else detect_format(args.file)
-    except OSError as e:
-        print("binowl: %s: 读取失败(%s)" % (args.file, e), file=sys.stderr)
-        return 2
+    fmt = resolve_format(args.file,
+                         fmt_override=args.format if args.format != "auto" else None)
     if fmt is None:
-        print("binowl: %s: 无法识别的格式（非 ELF / 非 PE）" % args.file,
-              file=sys.stderr)
         return 2
     mod = {"elf": elf, "pe": pe}[fmt]
     try:

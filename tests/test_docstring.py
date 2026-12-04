@@ -11,7 +11,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PKG = os.path.join(ROOT, "binowl")
 
-MODULES = ["cli", "elf", "pe", "fingerprint", "mcp"]
+def _pkg_modules():
+    """BMP v1 MP-2 零注册：lint 清单自动扫描包目录（2026-12-01 起废除手工 MODULES——
+    11-25「加模块忘更新清单」缺陷类根除；新模块自带文件即被 lint 覆盖）。"""
+    return sorted(f[:-3] for f in os.listdir(PKG)
+                  if f.endswith(".py") and f != "__init__.py")
 
 
 def _missing_in(node, path):
@@ -32,7 +36,7 @@ def _missing_in(node, path):
 
 def test_public_api_docstring_coverage():
     missing = []
-    for mod in MODULES:
+    for mod in _pkg_modules():
         path = os.path.join(PKG, mod + ".py")
         tree = ast.parse(open(path, encoding="utf-8").read())
         for child in tree.body:

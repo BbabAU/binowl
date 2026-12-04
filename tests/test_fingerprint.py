@@ -5,6 +5,8 @@
 """
 import json
 import os
+
+FOLLOWS_MODULE = "fingerprint"  # BMP v1 MP-3④：模块与测试同进退（拆卸 fingerprint 时本文件整体跳过）
 import subprocess
 import sys
 

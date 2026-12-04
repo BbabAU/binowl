@@ -6,6 +6,8 @@
 """
 import os
 
+FOLLOWS_MODULE = "map"  # BMP v1 MP-3④：模块与测试同进退（拆卸 map 时本文件整体跳过）
+
 import pytest
 
 from binowl import cli, elf, map as bmap, pe

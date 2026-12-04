@@ -37,6 +37,10 @@ This installs the `binowl` console command.
 
 ## Usage
 
+> Subcommands (`fp`, `map`, `iat`, …) are **auto-discovered** from each
+> module's `MODULE_META` — see [PROTOCOL.md](PROTOCOL.md) (BMP v1) for the
+> attach/detach contract. List what is loaded: `python3 -m binowl.registry`.
+
 ### 1. CLI: one-shot triage (auto ELF/PE detection)
 
 ```bash
@@ -90,7 +94,38 @@ to-offset: va 0x10b0 -> file 0x10b0 (LOAD #3)
 to-offset: va 0x100000 -> <no file backing> (zero-fill / unmapped)
 ```
 
-### 4. MCP server (stdio)
+### 4. CLI: IAT view & unbound-state repair (PE)
+
+```bash
+binowl iat path/to/target            # thunk-level import view
+binowl iat dumped.exe --repair fixed.exe
+```
+
+Digs one level deeper than the import list: for every `IMAGE_IMPORT_DESCRIPTOR`
+it walks the twin tables — ILT (`OriginalFirstThunk`, the surviving name
+source) and IAT (`FirstThunk`, where the loader writes resolved addresses) —
+and classifies each entry:
+
+```
+IAT view: 1 DLL
+KERNEL32.dll  ILT 0x2060  IAT 0x2040  1 entry
+  [0] ExitProcess              iat=0x41414141 ilt=0x2100 state=MISMATCH
+```
+
+- `UNBOUND` — IAT equals ILT on disk (normal unbound file; the loader will
+  refill IAT from ILT)
+- `MISMATCH` — IAT differs (bound import / packer-rewritten stub / memory
+  dump residue; the three are indistinguishable in a static file, so binowl
+  says so instead of guessing)
+- `NOILT` — the ILT was erased (common after unpacking); state is honestly
+  reported as unavailable
+
+`--repair OUT` writes the ILT values back into the IAT (static byte-level
+unwind), restoring the unbound state so a standard loader can re-resolve the
+imports — the classic post-unpack "unwind IAT" step in miniature. It never
+executes the file.
+
+### 5. MCP server (stdio)
 
 ```bash
 binowl mcp
