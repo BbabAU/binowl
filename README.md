@@ -125,7 +125,29 @@ unwind), restoring the unbound state so a standard loader can re-resolve the
 imports — the classic post-unpack "unwind IAT" step in miniature. It never
 executes the file.
 
-### 5. MCP server (stdio)
+### 5. CLI: packer family signatures (PE)
+
+```bash
+binowl packers path/to/target.exe
+```
+
+Section-name signature table for six known packer families, with two-tier
+evidence labeling — `verified` (UPX; proven against a real packed sample) and
+`documented` (VMProtect / Themida / Enigma / ASPack / MPRESS; literature-level
+section names, no live-family sample verified on this machine yet):
+
+```
+family: VMProtect (criteria_tier=documented, 判据实证等级)
+evidence: 节名命中 .vmp0, .vmp1
+semantic: in-known-list
+```
+
+A miss is **never** reported as "clean": the output pins the semantics to
+`not-in-known-list` with a first-class `incompleteness` note — unknown packers,
+renamed sections and post-packing strip all evade a name blacklist, so a
+`family: unknown` verdict can never be read as a safety claim.
+
+### 6. MCP server (stdio)
 
 ```bash
 binowl mcp

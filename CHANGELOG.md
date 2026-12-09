@@ -6,6 +6,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **`binowl packers` — PE packer family signature table (M3.4, 2026-12-09)** —
+  six-family section-name criteria in two evidence tiers: UPX `verified`
+  (proven against a real packed sample) and VMProtect / Themida / Enigma /
+  ASPack / MPRESS `documented` (literature-level section names); every hit
+  carries its `criteria_tier`, and a miss is reported as `not-in-known-list`
+  with a first-class `incompleteness` statement (R77: a name blacklist can
+  never assert "not packed"). Registered through the BMP v1 module registry
+  (zero kernel changes, `binowl packers` CLI auto-discovered); ships four
+  self-constructed family fixtures with reproducible SHA-256. Tests 223 → 242;
+  public-clone matrix 221 passed + 17 skipped, 0 failed.
+
+### Changed
+- **Rich-header MSVC decode: authoritative prodid naming (O1 closed, 2026-12-05)** —
+  `decode_rich_compiler` now embeds the full 270-entry `PRODID` map extracted
+  from the CodeView debug info of `msobj140-msvcrt.lib` (Microsoft internal
+  `prodids.h` enum, VS2015 toolchain; A/B build variants cross-checked, zero
+  divergence). Every Rich `comp.id` entry now carries `name` + `role`
+  (compiler/linker/implib/…); unknown prodids degrade honestly to `None`.
+  Fixes a semantic bug: the top-level build in `MSVC(modern, bNNNNN)` was
+  taken from the highest-count `[0x80,0xFF]` entry, which on real samples is
+  often `Implib900` (VS2008 SP1 import-lib tool, b30729) rather than the
+  actual compiler — the string now reports the highest-count `Utc*` compiler
+  entry (e.g. `Utc1900_CPP`, b32420). The `msvc_modern` domain narrows from
+  `[0x80,0x105]` to the VS2015+ toolchain segment `[0xFD,0x10E]`, which
+  correctly excludes pure-VS2008 builds and resolves the previously stated
+  VS2010-SP1 ambiguity. `Implib900`/compiler "prodid reuse conflict" recorded
+  on 2026-11-17 is retracted: the Microsoft enum shows a single unambiguous
+  mapping; the community skochinsky PRODID_MAP uses a different value space
+  and is demoted to unverified reference. Still not reported: VS release
+  names for the `Utc1900` segment (reused across VS2015–VS2022, build-only
+  differentiation; needs cross-version samples). Evidence:
+  `learning/artifacts/2026-12-05/O1_msobj/` (extractor, JSON map, A/B libs).
+  Same-day benchmark on a real VS2019 build host (cl 19.29.30159, x86+x64
+  pair): `Utc1900` segment reuse **confirmed** (VS2015→VS2019 same prodid
+  segment), `build` field proven to be the toolchain version third component
+  (30159 ↔ banner 14.29.30159.0), and the CRT-static-lib multi-generation
+  coexistence mechanism identified (highest-count entries belong to the CRT
+  era, not the current build). Top-level `b` therefore anchors the **linker**
+  entry (single-shot semantics; `MSVC(modern, b30159)` reproduced the host
+  banner exactly on both samples); compiler-count fallback retained.
+
+### Added
 - **Module protocol BMP v1 (`PROTOCOL.md`)** — plug-in architecture for the
   package: every functional module self-describes via a `MODULE_META` dict
   (the single registration point), `binowl/registry.py` discovers modules by
