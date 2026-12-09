@@ -83,10 +83,12 @@ TASK 卡先行（验收标准 ≥3 可证伪，畸形样本预声明 N/A）→ �
 - **MCP 工具仍是内核门面**：`binowl_info` / `binowl_map` 是 mcp.py 手写的聚合工具，非模块级自动暴露。模块级 MCP 自动面（声明即出 MCP 工具）留 v2——避免 v1 过度设计；
 - registry 收集 meta 需导入全部模块（KB 级 stdlib 成本，实测 <50ms）；
 - 拆卸/BROKEN 模块的子命令落到默认文件分诊：`binowl map <file>` 实测报 argparse 级 "unrecognized arguments" exit 2（v2 可加「模块已拆卸」专报）；
-- **MP-3④ 的 pytest_ignore_collect 对显式指定的文件参数不生效**（pytest initpath 语义：用户点名即收集）——`pytest tests/`（CI 同款目录扫描）正常跳过并明示理由；拆卸后单点调用 `pytest tests/test_map.py` 会 ImportError，属 pytest 设计行为，如实记录（2026-12-01 沙盒实证：拆卸 map → 51 用例随动跳过，其余 161 全绿）。
+- **MP-3④ 的 pytest_ignore_collect 对显式指定的文件参数不生效**（pytest initpath 语义：用户点名即收集）——`pytest tests/`（CI 同款目录扫描）正常跳过并明示理由；拆卸后单点调用 `pytest tests/test_map.py` 会 ImportError，属 pytest 设计行为，如实记录（2026-12-01 沙盒实证：拆卸 map → 51 用例随动跳过，其余 161 全绿）；
+- **conformance 是格式闸不是语义闸（结构性边界，2026-12-07 立项声明）**：接入合法性 = conformance 全 PASS，仅证明「符合 MP-0~MP-9 的结构契约」，**不证明模块语义善意**——「格式合规但行为恶意」的模块对协议面不可见（外部实证参照：claw-code CVE-2026-128115，合法 mcpServers 配置在 prompt 前即执行命令）。未来接外部模块须在格式闸之外另建来源审计层（声誉/签名/沙盒试运行），当前 v1 不内置，边界如实声明。
 
 ## 修订记录
 
 | 版本 | 日期 | 变更 | TASKLOG |
 |---|---|---|---|
 | v1 | 2026-12-01 | 初版十条 + registry.py + conformance + 零注册改造（cli 分发块 4→1、docstring 清单废除、conftest FOLLOWS_MODULE） | 2026-12-01 行 |
+| v1.1 | 2026-12-07 | 已知限制 +1：conformance 格式闸/语义闸边界声明（claw-code CVE-2026-128115 外部实证触发；来源审计层留 v2 外部模块接入时设计） | 2026-12-07 行 |

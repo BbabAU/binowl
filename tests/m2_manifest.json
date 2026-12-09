@@ -8,7 +8,7 @@
     {
       "name": "fp_plain",
       "kind": "elf",
-      "build_cmd": "gcc -o @OUT /home/z/my-project/learning/rekit/tests/src/fp.c",
+      "build_cmd": "gcc -o @OUT tests/src/fp.c",
       "expect": {
         "family": null,
         "packer_version": null,
@@ -22,7 +22,7 @@
     {
       "name": "fp_stripped",
       "kind": "elf",
-      "build_cmd": "gcc -o @OUT /home/z/my-project/learning/rekit/tests/src/fp.c && strip @OUT",
+      "build_cmd": "gcc -o @OUT tests/src/fp.c && strip @OUT",
       "expect": {
         "family": null,
         "packer_version": null,
@@ -36,7 +36,7 @@
     {
       "name": "fp_static",
       "kind": "elf",
-      "build_cmd": "gcc -static -o @OUT /home/z/my-project/learning/rekit/tests/src/fp.c",
+      "build_cmd": "gcc -static -o @OUT tests/src/fp.c",
       "expect": {
         "family": null,
         "packer_version": null,
@@ -82,7 +82,7 @@
       "expect": {
         "family": "UPX",
         "packer_version": null,
-        "compiler": "MSVC(modern, b30729)",
+        "compiler": "MSVC(modern, b32532)",
         "stripped": null,
         "_source": "节名 UPX0+UPX1 + UPX! 魔数；Rich 跨壳幸存"
       },
@@ -224,7 +224,7 @@
       "expect": {
         "family": null,
         "packer_version": null,
-        "compiler": "MSVC(modern, b30729)",
+        "compiler": "MSVC(modern, b32532)",
         "stripped": null,
         "_source": "readelf/parse_rich 实测"
       },

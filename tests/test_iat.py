@@ -202,3 +202,63 @@ def test_render_format():
     txt = iat.render(iat.parse_iat(_data("iat_bound.exe")))
     assert txt.startswith("IAT view: 1 DLL") and "KERNEL32.dll" in txt
     assert "ExitProcess" in txt and "state=MISMATCH" in txt
+
+
+# ---- M3.3③ PE32 32 位路径（magic 0x10B / thunk 4B / ord_flag 1<<31 / ndirs@opt+92）----
+# 样本族：fixtures/minipe32.exe（UNBOUND×2：名字+序号混合导入）+
+#         fixtures/iat32_hijack.exe（MISMATCH×1 + UNBOUND×1：4B 选择性修复）
+# 再生：tests/make_minipe32.py（独立构造，与 iat.py 互不引用）+ tests/make_iat_samples.py 尾段
+
+def test_pe32_layout_and_states():
+    """minipe32.exe：1 DLL × 2 entries 全 UNBOUND——PE32 分支首获真实样本覆盖。"""
+    d = iat.parse_iat(_data("minipe32.exe"))
+    assert len(d) == 1 and d[0]["dll"] == "KERNEL32.dll"
+    assert d[0]["ilt_rva"] == 0x2060 and d[0]["iat_rva"] == 0x2040
+    assert [e["state"] for e in d[0]["entries"]] == ["UNBOUND", "UNBOUND"]
+    e0, e1 = d[0]["entries"]
+    assert e0["name"] == "ExitProcess" and e0["hint"] == 0 and e0["ordinal"] is None
+    assert e0["iat_value"] == e0["ilt_value"] == 0x2100        # 名字导入 4B 路径
+
+
+def test_pe32_ordinal_path():
+    """entry[1] ilt=iat=0x80000005：bit31=1 → ordinal=5 / name=None（1<<31 序号路径）。"""
+    d = iat.parse_iat(_data("minipe32.exe"))
+    e1 = d[0]["entries"][1]
+    assert e1["ilt_value"] == e1["iat_value"] == 0x80000005
+    assert e1["ordinal"] == 5 and e1["name"] is None and e1["hint"] is None
+
+
+def test_pe32_repair_4byte_selective():
+    """iat32_hijack.exe：MISMATCH 仅 name 条目 → repair n=1，4 字节写回，序号条目不动。"""
+    data = _data("iat32_hijack.exe")
+    d = iat.parse_iat(data)
+    assert [e["state"] for e in d[0]["entries"]] == ["MISMATCH", "UNBOUND"]
+    out, n = iat.repair_iat(data)
+    assert n == 1
+    assert struct.unpack_from("<I", out, 0x640)[0] == 0x2100   # IAT[0] 4B 写回
+    assert struct.unpack_from("<I", out, 0x644)[0] == 0x80000005  # 序号条目字节不动
+    after = [e["state"] for d_ in iat.parse_iat(out) for e in d_["entries"]]
+    assert after == ["UNBOUND", "UNBOUND"]
+    assert len(out) == len(data)
+    assert sum(a != b for a, b in zip(data, out)) == 4          # 恰 4 字节差异（R71 预演算）
+
+
+def test_pe32_pefile_crosscheck():
+    """A2 权威对拍：双样本 (dll, name|ordinal, iat_rva) vs pefile 全等（PE32 原生）。"""
+    pefile = pytest.importorskip("pefile")
+    for sample in ("minipe32.exe", "iat32_hijack.exe"):
+        data = _data(sample)
+        pe = pefile.PE(data=data)
+        mine = {(d["dll"], e["name"], e["ordinal"], e["iat_rva"])
+                for d in iat.parse_iat(data) for e in d["entries"]}
+        theirs = {(d.dll.decode(), imp.name.decode() if imp.name else None,
+                   imp.ordinal if imp.ordinal else None,
+                   imp.address - pe.OPTIONAL_HEADER.ImageBase)
+                  for d in pe.DIRECTORY_ENTRY_IMPORT for imp in d.imports}
+        assert mine == theirs and len(mine) == 2
+
+
+def test_pe32_cli_render_ordinal():
+    """CLI 渲染：ord#5 出现在 32 位样本输出（render 序号格式覆盖）。"""
+    r = _cli(_p("minipe32.exe"))
+    assert r.returncode == 0 and "ord#5" in r.stdout and "2 entries" in r.stdout

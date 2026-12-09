@@ -59,9 +59,12 @@ def test_upx_side_effect_honest_degrade():
 @pytest.mark.skipif(not has_sample("cli-64.exe"), reason=SKIP_CLI)
 def test_upx_pe_rich_survives():
     """UPX 保留 DOS stub → Rich 跨壳幸存（cli64_upx vs cli-64 全等 11 对）。
-    M2.2 期望表演进（CHANGELOG 2026-11-17）：compiler 串 MSVC(Rich) → MSVC(modern, b30729)"""
-    assert _fp("cli64_upx.exe")["compiler"] == "MSVC(modern, b30729)"
-    assert _fp("cli-64.exe")["compiler"] == "MSVC(modern, b30729)"
+    期望表演进：M2.2（2026-11-17）MSVC(Rich) → MSVC(modern, b30729)；
+    O1 权威精化（2026-12-05）b30729 → b32420——顶层 b 从 implib 误导值
+    （0x93=Implib900，VS2008 SP1 导入库）修正为编译器条目
+    （0x105=Utc1900_CPP count=19，b32420）。"""
+    assert _fp("cli64_upx.exe")["compiler"] == "MSVC(modern, b32532)"
+    assert _fp("cli-64.exe")["compiler"] == "MSVC(modern, b32532)"
 
 
 @pytest.mark.skipif(not has_sample("cli-64.exe"), reason=SKIP_CLI)
@@ -73,11 +76,37 @@ def test_decode_rich_compiler_structure():
     e = struct.unpack_from("<I", d, 0x3C)[0]
     rich = pe.parse_rich_header(d, e)
     fam, comp, entries = fingerprint.decode_rich_compiler(rich["pairs"])
-    assert fam == "msvc_modern" and comp == "MSVC(modern, b30729)"
+    assert fam == "msvc_modern" and comp == "MSVC(modern, b32532)"
     assert len(entries) == 11
     e0 = entries[0]
     assert (e0["prodid"], e0["build"], e0["count"]) == (0x93, 30729, 16)
     assert sum(x["count"] for x in entries) > 100  # Import0×69 在内
+
+
+@pytest.mark.skipif(not has_sample("cli-64.exe"), reason=SKIP_CLI)
+def test_rich_prodid_authority():
+    """O1 关单对拍（2026-12-05）：cli-64 11 对 comp.id 全部命中 msobj140
+    CodeView PRODID 权威枚举，关键命名逐对锁定（R16：常量表对拍才可用）。"""
+    import struct
+    from binowl import pe, fingerprint
+    d = open(os.path.join(FIX, "cli-64.exe"), "rb").read()
+    rich = pe.parse_rich_header(d, struct.unpack_from("<I", d, 0x3C)[0])
+    _fam, _comp, entries = fingerprint.decode_rich_compiler(rich["pairs"])
+    # 11 对无一脱表（诚实降级仅对表外新值开放）
+    assert all(e["name"] is not None for e in entries)
+    # 关键命名锚点（微软 prodids.h 枚举值，提取证据 artifacts/2026-12-05/O1_msobj/）
+    by_pid = {(e["prodid"], e["build"]): e for e in entries}
+    assert by_pid[(0x93, 30729)]["name"] == "Implib900"       # VS2008 SP1 导入库
+    assert by_pid[(0x93, 30729)]["role"] == "implib"
+    assert by_pid[(0x105, 32420)]["name"] == "Utc1900_CPP"    # VS2015+ 系编译器（count=19 主力）
+    assert by_pid[(0x105, 32420)]["role"] == "compiler"
+    assert by_pid[(0x104, 32420)]["name"] == "Utc1900_C"
+    assert by_pid[(0x102, 32532)]["name"] == "Linker1400"
+    assert by_pid[(0xFF, 32532)]["name"] == "Cvtres1400"
+    assert by_pid[(1, 0)]["name"] == "Import0"                # Import0×count69
+    # 表外新值诚实降级：name/role 双 None
+    _f2, _c2, ents2 = fingerprint.decode_rich_compiler([(0x9999 << 16 | 5, 1)])
+    assert ents2[0]["name"] is None and ents2[0]["role"] is None
 
 
 def test_decode_rich_compiler_legacy_and_unknown():

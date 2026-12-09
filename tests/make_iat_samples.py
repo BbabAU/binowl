@@ -31,3 +31,13 @@ out = os.path.join(HERE, "fixtures", "iat_noilt.exe")
 open(out, "wb").write(bytes(buf))
 print("%s written, %d bytes, OFT=0 (IAT[0] unchanged 0x%x)" %
       (out, len(buf), struct.unpack_from("<Q", buf, IAT_RAW)[0]))
+
+# M3.3③ PE32 32 位（minipe32.exe 布局同构，IAT 数组 @RAW0x640 为 4B thunk）：
+#   iat32_hijack.exe : IAT[0] = 0x41414141（4 字节写，壳 stub 风格）→ entry[1] 序号导入保持 UNBOUND
+base32 = open(os.path.join(HERE, "minipe32.exe"), "rb").read()
+buf = bytearray(base32)
+struct.pack_into("<I", buf, IAT_RAW, 0x41414141)          # IAT[0] 4B 写
+out = os.path.join(HERE, "fixtures", "iat32_hijack.exe")
+open(out, "wb").write(bytes(buf))
+print("%s written, %d bytes, IAT[0]=0x%x (4B) ordinal entry @0x644 keeps 0x%x" %
+      (out, len(buf), 0x41414141, struct.unpack_from("<I", buf, 0x644)[0]))

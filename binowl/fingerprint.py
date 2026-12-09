@@ -107,29 +107,149 @@ def _pe_section_names(data):
             for i in range(n)]
 
 
+# ---------------------------------------------------------------- O1 权威数据
+# PRODID→工具名权威映射（O1 关单，2026-12-05）。
+# 来源：msobj140-msvcrt.lib（VS2015 工具链）CodeView 调试信息 enum PRODID
+# （微软内部 prodids.h），270 唯一值 / 271 名（0xD3 双名：Utc1700_LTCG_CPP、
+# Utc1800_CVTCIL_CPP——微软枚举内部复用，此处取字典序首个）。
+# 提取与 A/B 双库全等对拍证据：learning/artifacts/2026-12-05/O1_msobj/
+# （extract_prodid.py，A=eeeffca8… B=f2125a9b…，两库 271 条零差异）。
+# cli-64.exe 11 对 comp.id 实测全命中（R16 对拍，见 test_fingerprint.py）。
+_PRODID_NAMES = {
+    0x0: "Unknown", 0x1: "Import0", 0x2: "Linker510", 0x3: "Cvtomf510",
+    0x4: "Linker600", 0x5: "Cvtomf600", 0x6: "Cvtres500", 0x7: "Utc11_Basic",
+    0x8: "Utc11_C", 0x9: "Utc12_Basic", 0xA: "Utc12_C", 0xB: "Utc12_CPP",
+    0xC: "AliasObj60", 0xD: "VisualBasic60", 0xE: "Masm613", 0xF: "Masm710",
+    0x10: "Linker511", 0x11: "Cvtomf511", 0x12: "Masm614", 0x13: "Linker512",
+    0x14: "Cvtomf512", 0x15: "Utc12_C_Std", 0x16: "Utc12_CPP_Std", 0x17: "Utc12_C_Book",
+    0x18: "Utc12_CPP_Book", 0x19: "Implib700", 0x1A: "Cvtomf700", 0x1B: "Utc13_Basic",
+    0x1C: "Utc13_C", 0x1D: "Utc13_CPP", 0x1E: "Linker610", 0x1F: "Cvtomf610",
+    0x20: "Linker601", 0x21: "Cvtomf601", 0x22: "Utc12_1_Basic", 0x23: "Utc12_1_C",
+    0x24: "Utc12_1_CPP", 0x25: "Linker620", 0x26: "Cvtomf620", 0x27: "AliasObj70",
+    0x28: "Linker621", 0x29: "Cvtomf621", 0x2A: "Masm615", 0x2B: "Utc13_LTCG_C",
+    0x2C: "Utc13_LTCG_CPP", 0x2D: "Masm620", 0x2E: "ILAsm100", 0x2F: "Utc12_2_Basic",
+    0x30: "Utc12_2_C", 0x31: "Utc12_2_CPP", 0x32: "Utc12_2_C_Std", 0x33: "Utc12_2_CPP_Std",
+    0x34: "Utc12_2_C_Book", 0x35: "Utc12_2_CPP_Book", 0x36: "Implib622", 0x37: "Cvtomf622",
+    0x38: "Cvtres501", 0x39: "Utc13_C_Std", 0x3A: "Utc13_CPP_Std", 0x3B: "Cvtpgd1300",
+    0x3C: "Linker622", 0x3D: "Linker700", 0x3E: "Export622", 0x3F: "Export700",
+    0x40: "Masm700", 0x41: "Utc13_POGO_I_C", 0x42: "Utc13_POGO_I_CPP", 0x43: "Utc13_POGO_O_C",
+    0x44: "Utc13_POGO_O_CPP", 0x45: "Cvtres700", 0x46: "Cvtres710p", 0x47: "Linker710p",
+    0x48: "Cvtomf710p", 0x49: "Export710p", 0x4A: "Implib710p", 0x4B: "Masm710p",
+    0x4C: "Utc1310p_C", 0x4D: "Utc1310p_CPP", 0x4E: "Utc1310p_C_Std", 0x4F: "Utc1310p_CPP_Std",
+    0x50: "Utc1310p_LTCG_C", 0x51: "Utc1310p_LTCG_CPP", 0x52: "Utc1310p_POGO_I_C", 0x53: "Utc1310p_POGO_I_CPP",
+    0x54: "Utc1310p_POGO_O_C", 0x55: "Utc1310p_POGO_O_CPP", 0x56: "Linker624", 0x57: "Cvtomf624",
+    0x58: "Export624", 0x59: "Implib624", 0x5A: "Linker710", 0x5B: "Cvtomf710",
+    0x5C: "Export710", 0x5D: "Implib710", 0x5E: "Cvtres710", 0x5F: "Utc1310_C",
+    0x60: "Utc1310_CPP", 0x61: "Utc1310_C_Std", 0x62: "Utc1310_CPP_Std", 0x63: "Utc1310_LTCG_C",
+    0x64: "Utc1310_LTCG_CPP", 0x65: "Utc1310_POGO_I_C", 0x66: "Utc1310_POGO_I_CPP", 0x67: "Utc1310_POGO_O_C",
+    0x68: "Utc1310_POGO_O_CPP", 0x69: "AliasObj710", 0x6A: "AliasObj710p", 0x6B: "Cvtpgd1310",
+    0x6C: "Cvtpgd1310p", 0x6D: "Utc1400_C", 0x6E: "Utc1400_CPP", 0x6F: "Utc1400_C_Std",
+    0x70: "Utc1400_CPP_Std", 0x71: "Utc1400_LTCG_C", 0x72: "Utc1400_LTCG_CPP", 0x73: "Utc1400_POGO_I_C",
+    0x74: "Utc1400_POGO_I_CPP", 0x75: "Utc1400_POGO_O_C", 0x76: "Utc1400_POGO_O_CPP", 0x77: "Cvtpgd1400",
+    0x78: "Linker800", 0x79: "Cvtomf800", 0x7A: "Export800", 0x7B: "Implib800",
+    0x7C: "Cvtres800", 0x7D: "Masm800", 0x7E: "AliasObj800", 0x7F: "PhoenixPrerelease",
+    0x80: "Utc1400_CVTCIL_C", 0x81: "Utc1400_CVTCIL_CPP", 0x82: "Utc1400_LTCG_MSIL", 0x83: "Utc1500_C",
+    0x84: "Utc1500_CPP", 0x85: "Utc1500_C_Std", 0x86: "Utc1500_CPP_Std", 0x87: "Utc1500_CVTCIL_C",
+    0x88: "Utc1500_CVTCIL_CPP", 0x89: "Utc1500_LTCG_C", 0x8A: "Utc1500_LTCG_CPP", 0x8B: "Utc1500_LTCG_MSIL",
+    0x8C: "Utc1500_POGO_I_C", 0x8D: "Utc1500_POGO_I_CPP", 0x8E: "Utc1500_POGO_O_C", 0x8F: "Utc1500_POGO_O_CPP",
+    0x90: "Cvtpgd1500", 0x91: "Linker900", 0x92: "Export900", 0x93: "Implib900",
+    0x94: "Cvtres900", 0x95: "Masm900", 0x96: "AliasObj900", 0x97: "Resource",
+    0x98: "AliasObj1000", 0x99: "Cvtpgd1600", 0x9A: "Cvtres1000", 0x9B: "Export1000",
+    0x9C: "Implib1000", 0x9D: "Linker1000", 0x9E: "Masm1000", 0x9F: "Phx1600_C",
+    0xA0: "Phx1600_CPP", 0xA1: "Phx1600_CVTCIL_C", 0xA2: "Phx1600_CVTCIL_CPP", 0xA3: "Phx1600_LTCG_C",
+    0xA4: "Phx1600_LTCG_CPP", 0xA5: "Phx1600_LTCG_MSIL", 0xA6: "Phx1600_POGO_I_C", 0xA7: "Phx1600_POGO_I_CPP",
+    0xA8: "Phx1600_POGO_O_C", 0xA9: "Phx1600_POGO_O_CPP", 0xAA: "Utc1600_C", 0xAB: "Utc1600_CPP",
+    0xAC: "Utc1600_CVTCIL_C", 0xAD: "Utc1600_CVTCIL_CPP", 0xAE: "Utc1600_LTCG_C", 0xAF: "Utc1600_LTCG_CPP",
+    0xB0: "Utc1600_LTCG_MSIL", 0xB1: "Utc1600_POGO_I_C", 0xB2: "Utc1600_POGO_I_CPP", 0xB3: "Utc1600_POGO_O_C",
+    0xB4: "Utc1600_POGO_O_CPP", 0xB5: "AliasObj1010", 0xB6: "Cvtpgd1610", 0xB7: "Cvtres1010",
+    0xB8: "Export1010", 0xB9: "Implib1010", 0xBA: "Linker1010", 0xBB: "Masm1010",
+    0xBC: "Utc1610_C", 0xBD: "Utc1610_CPP", 0xBE: "Utc1610_CVTCIL_C", 0xBF: "Utc1610_CVTCIL_CPP",
+    0xC0: "Utc1610_LTCG_C", 0xC1: "Utc1610_LTCG_CPP", 0xC2: "Utc1610_LTCG_MSIL", 0xC3: "Utc1610_POGO_I_C",
+    0xC4: "Utc1610_POGO_I_CPP", 0xC5: "Utc1610_POGO_O_C", 0xC6: "Utc1610_POGO_O_CPP", 0xC7: "AliasObj1100",
+    0xC8: "Cvtpgd1700", 0xC9: "Cvtres1100", 0xCA: "Export1100", 0xCB: "Implib1100",
+    0xCC: "Linker1100", 0xCD: "Masm1100", 0xCE: "Utc1700_C", 0xCF: "Utc1700_CPP",
+    0xD0: "Utc1700_CVTCIL_C", 0xD1: "Utc1700_CVTCIL_CPP", 0xD2: "Utc1700_LTCG_C", 0xD3: "Utc1700_LTCG_CPP",
+    0xD4: "Utc1700_LTCG_MSIL", 0xD5: "Utc1700_POGO_I_C", 0xD6: "Utc1700_POGO_I_CPP", 0xD7: "Utc1700_POGO_O_C",
+    0xD8: "Utc1700_POGO_O_CPP", 0xD9: "AliasObj1200", 0xDA: "Cvtpgd1800", 0xDB: "Cvtres1200",
+    0xDC: "Export1200", 0xDD: "Implib1200", 0xDE: "Linker1200", 0xDF: "Masm1200",
+    0xE0: "Utc1800_C", 0xE1: "Utc1800_CPP", 0xE2: "Utc1800_CVTCIL_C", 0xE4: "Utc1800_LTCG_C",
+    0xE5: "Utc1800_LTCG_CPP", 0xE6: "Utc1800_LTCG_MSIL", 0xE7: "Utc1800_POGO_I_C", 0xE8: "Utc1800_POGO_I_CPP",
+    0xE9: "Utc1800_POGO_O_C", 0xEA: "Utc1800_POGO_O_CPP", 0xEB: "AliasObj1210", 0xEC: "Cvtpgd1810",
+    0xED: "Cvtres1210", 0xEE: "Export1210", 0xEF: "Implib1210", 0xF0: "Linker1210",
+    0xF1: "Masm1210", 0xF2: "Utc1810_C", 0xF3: "Utc1810_CPP", 0xF4: "Utc1810_CVTCIL_C",
+    0xF5: "Utc1810_CVTCIL_CPP", 0xF6: "Utc1810_LTCG_C", 0xF7: "Utc1810_LTCG_CPP", 0xF8: "Utc1810_LTCG_MSIL",
+    0xF9: "Utc1810_POGO_I_C", 0xFA: "Utc1810_POGO_I_CPP", 0xFB: "Utc1810_POGO_O_C", 0xFC: "Utc1810_POGO_O_CPP",
+    0xFD: "AliasObj1400", 0xFE: "Cvtpgd1900", 0xFF: "Cvtres1400", 0x100: "Export1400",
+    0x101: "Implib1400", 0x102: "Linker1400", 0x103: "Masm1400", 0x104: "Utc1900_C",
+    0x105: "Utc1900_CPP", 0x106: "Utc1900_CVTCIL_C", 0x107: "Utc1900_CVTCIL_CPP", 0x108: "Utc1900_LTCG_C",
+    0x109: "Utc1900_LTCG_CPP", 0x10A: "Utc1900_LTCG_MSIL", 0x10B: "Utc1900_POGO_I_C", 0x10C: "Utc1900_POGO_I_CPP",
+    0x10D: "Utc1900_POGO_O_C", 0x10E: "Utc1900_POGO_O_CPP",
+}
+
+_PRODID_ROLE_RULES = (
+    ("Utc", "compiler"), ("Linker", "linker"), ("Implib", "implib"),
+    ("Cvtres", "res"), ("Masm", "asm"), ("AliasObj", "alias_obj"),
+    ("Cvtomf", "omf_cvt"), ("Cvtpgd", "pgo"), ("Phx", "phoenix"),
+    ("Export", "export"), ("ILAsm", "ilasm"), ("Import", "import"),
+)
+
+
+def _prodid_role(name):
+    for prefix, role in _PRODID_ROLE_RULES:
+        if name.startswith(prefix):
+            return role
+    return "misc"
+
+
 def decode_rich_compiler(pairs):
-    """M2.2（2026-11-17）：Rich comp.id → (family, compiler_str, entries)。
+    """M2.2（2026-11-17）+ O1 权威精化（2026-12-05）：comp.id → (family, compiler_str, entries)。
 
     结构层（100% 可证伪）：compid → prodid=hi16 / build=lo16 / count。
-    family 判据（TASK_m2_msvc_decode.md，值域交叉）：
-      msvc_modern : 存在 prodid∈[0x80,0x105] 且 build≥0x7000 的条目
-                    （ESET VB2019：VS2015+ msobj140 含新段；cli-64 实测 0x93/0x101–0x105 全落值域）
-      msvc_legacy : 全部 prodid≤216 且 build<0x8000（skochinsky 表覆盖时代）
+    每条 entry 附 O1 权威命名：name=_PRODID_NAMES.get(prodid)（msobj140
+    CodeView PRODID 枚举，证据见模块头）、role=_prodid_role(name)；未命中
+    prodid → name=None/role=None（诚实降级，不猜）。
+
+    family 判据（O1 精化，旧值域 [0x80,0x105] 收窄到 VS2015+ 工具群段）：
+      msvc_modern : 存在 prodid∈[0xFD,0x10E]（AliasObj1400…Utc1900_POGO_O_CPP，
+                    VS2015+ 全系工具，含 Linker1400/Implib1400/Utc1900_*）且
+                    build≥0x7000。VS2008 系（Implib900=0x93 等 0x91–0x97 区）
+                    正确排除——旧域会把纯 VS2008 产物误判 modern。
+      msvc_legacy : 全部 prodid≤216 且 build<0x8000（非 modern 的老时代产物）
       其他        : ("unknown", None)
-    顶层串：msvc_modern → "MSVC(modern, b<build>)"，b 取 [0x80,0xFF] 子域
-    （编译器段净室近似，O1 待 msobj.lib 精化）条目中 count 最大者。
-    已知限制：VS2010 SP1 时代（cl build 40219）理论上可落 modern 值域——
-    手头无该时代样本，O1 收口。单 prodid 不给名（147=Implib900(旧)/compiler(新) 复用冲突）。
+    顶层串：msvc_modern → "MSVC(modern, b<build>)"，b 锚定**本次构建时刻**：
+    取 role==linker 条目（链接一次成产物，build=本次 link 版本）——O1'' 修正
+    （2026-12-05 双样本定标）：CRT 静态库对象会把多代历史 build 并入 Rich
+    （hello.exe 实测 count 最大的 compiler 条目 b27412/30034 均为 CRT 时代，
+    本次实际工具链 30159 仅 count=1），compiler-count 最大者 ≠ 本次编译器；
+    无 linker 条目时回退 compiler 条目（count 最大），再回退 modern 域最大。
+
+    已知限制（O1' 残余，2026-12-05 定标后）：
+      * Utc1900 段（0x104/0x105）复用**已实证**：VS2015（msobj140 枚举起源）
+        → VS2019 cl 19.29.30159（用户机 hello/hello64 实测，build=版本号第三段，
+        与 cl/link banner 交叉验证）同段不换号；cli-64 的 b32420/32532 强推断
+        VS2022 系（build 落 19.3x 区）但无 banner 级交叉——VS 发行版名仍不硬报，
+        判定路径已明：build ↔ cl 版本号表对照（O1' 待多代锚定）。
+      * CRT/静态库对象会把多代历史 build 并入产物 Rich（hello.exe 三段 build
+        共存实测）——顶层 b 已锚 linker 规避；entries 层消费者注意 count 大的
+        条目属库时代而非本次构建。
+      * skochinsky PRODID_MAP（社区流传 0x60=VC6 等）与微软内部枚举值域
+        不匹配（微软 AliasObj60=0x0C），两套体系对不上；本实现以微软枚举为
+        唯一权威，skochinsky 表降级为未验证参考。
     """
     entries = [{"prodid": c >> 16, "build": c & 0xFFFF, "count": n}
                for (c, n) in pairs]
+    for e in entries:
+        e["name"] = _PRODID_NAMES.get(e["prodid"])
+        e["role"] = _prodid_role(e["name"]) if e["name"] else None
     modern = [e for e in entries
-              if 0x0080 <= e["prodid"] <= 0x0105 and e["build"] >= 0x7000]
+              if 0x00FD <= e["prodid"] <= 0x010E and e["build"] >= 0x7000]
     if modern:
-        comp_entry = max((e for e in modern if e["prodid"] <= 0xFF),
-                         key=lambda e: e["count"], default=None)
-        b = comp_entry["build"] if comp_entry else modern[0]["build"]
-        return "msvc_modern", "MSVC(modern, b%d)" % b, entries
+        linkers = [e for e in modern if e["role"] == "linker"]
+        compilers = [e for e in modern if e["role"] == "compiler"]
+        comp_entry = (max(linkers, key=lambda e: e["count"]) if linkers else
+                      max(compilers, key=lambda e: e["count"]) if compilers
+                      else max(modern, key=lambda e: e["count"]))
+        return "msvc_modern", "MSVC(modern, b%d)" % comp_entry["build"], entries
     legacy = all(e["prodid"] <= 216 and e["build"] < 0x8000 for e in entries)
     if legacy:
         return "msvc_legacy", "MSVC(legacy, %d tools)" % len(entries), entries
