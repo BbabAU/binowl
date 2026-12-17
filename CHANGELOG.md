@@ -6,6 +6,57 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **`binowl html` + MCP: entropy/lang report domains and tool-debt clearance (B2 first cut, 2026-12-16)** —
+  HTML report now renders two new domains: entropy (block-median verdict,
+  per-section entropy table) and lang (Go/Rust runtime criteria, unknown state
+  when no criteria hit — domain always present). Limitations panel aggregates
+  entropy/lang boundary statements (R45/R77/R43). MCP tool list cleared of
+  post-BMP debt: binowl_packers / binowl_tail / binowl_entropy / binowl_lang
+  join binowl_info/binowl_map (2 → 6 tools), every payload carrying the
+  limitations/incompleteness contract (2026-12-02 protocol). B1's 11
+  regression assertions all preserved (zero external links, escaping,
+  byte-identical determinism); verify 10/10, tests 288 → 294.
+- **`binowl lang` — language runtime fingerprinting: Go/Rust criteria layer (M2.6, 2026-12-16)** —
+  Go triple criteria: pclntab magic generation (byte scan + header validation;
+  four generation constants verified against Go source `debug/gosym/pclntab.go`,
+  bare-magic find false positives demonstrated twice on a real sample) +
+  buildinfo (`\xff Go buildinf:` 32-byte header, uvarint version/modinfo with
+  16-byte sentinel framing stripped) + strip state from symbol-table reality
+  (.gopclntab survives stripping — runtime-required section). Rust criteria:
+  `.comment` rustc version string (survives -C strip) + core::panicking symbol
+  family + library/std source-path residue. Verified tier: real-toolchain
+  samples (Go 1.22.12 / rustc 1.100.1), field-by-field parity with
+  `go version -m` and `rustc --version` (11/11 verify). Deep symbol recovery
+  is explicitly out of scope (limitations point to GoReSym/redress).
+  Registered via BMP v1 zero-registration; tests 275 → 288.
+- **`binowl entropy` — entropy criteria for encrypted/compressed regions (M3.5.1, 2026-12-16)** —
+  Shannon entropy per section plus block-median verdict (4 KiB blocks;
+  block-median is the judging statistic — full-file entropy is display-only,
+  per R45: whole-file thresholds fail on small PE samples). Verdict tiers
+  high / suspicious / normal (R43 layered confidence). First-class
+  incompleteness statement (R77): high entropy is not malicious evidence;
+  legal compressed resources share the domain; entropy cannot separate
+  encryption from compression (that is structural criteria territory of
+  packers/tail). Collected from the 2026-11-18 entropy_lab UPX experiment
+  (three same-source pairs, H1-H3 verified) — lab-to-production parity
+  asserted against an independent Counter-based implementation (R3).
+  Registered via BMP v1 zero-registration; tests 267 → 275.
+- **`binowl html` — single-file interactive HTML report (B1, 2026-12-16)** —
+  aggregates existing parsers (`elf` / `pe` / `fingerprint` / `packers` /
+  `tail`, zero re-parsing) into one self-contained offline-readable page:
+  tabbed views, sortable tables, collapsible imports/exports, checksec
+  tri-state cards, RELR panel, and a first-class limitations panel that
+  renders every honest-degradation statement. All binary-controlled strings
+  (section names, DLL/function names, needed entries) are force-escaped
+  through `html.escape(quote=True)` — malicious section names like
+  `<script>` cannot break out of the report (shipped with injected-name
+  fixtures `evil_secnames.elf`/`.exe`, byte-identical-length patch, zero
+  structural drift). Deterministic output (no timestamps); tests 255 → 267;
+  H1–H5 verifier 23/23 PASS incl. clone-equivalence simulation (local-only
+  fixtures absent, skipif guards active). Architectural note: `html` joins
+  the kernel as an aggregation facade (MP-0 revision, `mcp` isomorphic) —
+  registered via `cli` manual short-circuit, immune to the MP-4
+  no-horizontal-import rule by construction.
 - **`binowl packers` — PE packer family signature table (M3.4, 2026-12-09)** —
   six-family section-name criteria in two evidence tiers: UPX `verified`
   (proven against a real packed sample) and VMProtect / Themida / Enigma /

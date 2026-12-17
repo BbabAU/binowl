@@ -60,15 +60,25 @@ def test_cli_output_matches_module_pe():
 
 
 def test_all_ten_fixtures_auto_pass():
-    """D1 常绿化：fixtures 目录全部样本自动识别成功。
+    """D1 常绿化：fixtures 目录 ELF/PE 样本全部自动识别成功（exit 0）；
+    PNG/GGUF 容器样本（M3.4②，2026-12-14 起入目录）属 tail 子命令域——
+    主 CLI 分诊 exit 2 = R30 语义分层的正确行为，非回归。
     M2.1（2026-11-16）：10 → 16（+UPX 5 变体 + cli64_upx.exe；见 CHANGELOG）。
-    M2.3（2026-11-18）：16 → 17（+anti_debug_demo 正样本；见 CHANGELOG）。"""
+    M2.3（2026-11-18）：16 → 17（+anti_debug_demo 正样本；见 CHANGELOG）。
+    M3.4②（2026-12-14）：+6 容器样本（png×2/pe×2/gguf×2，其中 pe_tail/pe_cert
+    为 PE 仍走主分诊、png/gguf 四件为容器域）。"""
     fixtures = sorted(os.listdir(FIX))
     # O3 分发边界(2026-11-22)：公开仓库不含 3 个不可分发样本（bin_ls.elf/cli-64.exe/
     # cli64_upx.exe，M2.5d 替代品 pending），克隆环境 ≥14；本地开发环境仍为 17 全测。
-    assert len(fixtures) >= 14
+    elf_pe = 0
     for f in fixtures:
-        assert cli(f"{FIX}/{f}").returncode == 0, f
+        rc = cli(f"{FIX}/{f}").returncode
+        if f.endswith((".png", ".gguf")):
+            assert rc == 2, f  # 容器样本不在主 CLI ELF/PE 解析域（tail 子命令域）
+        else:
+            elf_pe += 1
+            assert rc == 0, f
+    assert elf_pe >= 14
 
 
 # ── 负样本友好降级（D2）───────────────────────────────────────

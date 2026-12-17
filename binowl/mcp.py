@@ -217,9 +217,92 @@ TOOLS = [
                                              "enum": ["segments", "sections"],
                                              "description": "segments(默认) 或 sections"}},
                      "required": ["path"]}},
+    {"name": "binowl_packers",
+     "description": "PE 壳家族判据（节名签名表，verified/documented 双层）。"
+                    "命中=in-known-list；未命中=not-in-known-list（≠未加壳）。"
+                    "载荷含 incompleteness 边界声明。",
+     "inputSchema": {"type": "object",
+                     "properties": {"path": {"type": "string",
+                                             "description": "待分析 PE 文件路径"}},
+                     "required": ["path"]}},
+    {"name": "binowl_tail",
+     "description": "容器尾部 blob 判据（PNG IEND 后/PE overlay〔cert 为合法"
+                    "居民〕/GGUF 末张量后）。载荷恒含 limitations 列表。",
+     "inputSchema": {"type": "object",
+                     "properties": {"path": {"type": "string",
+                                             "description": "待分析容器文件路径"}},
+                     "required": ["path"]}},
+    {"name": "binowl_entropy",
+     "description": "熵判据：节级熵+块级中位熵判定（R45）。高熵≠恶意、"
+                    "不区分加密与压缩——incompleteness 一等公民字段。",
+     "inputSchema": {"type": "object",
+                     "properties": {"path": {"type": "string",
+                                             "description": "待分析 ELF/PE 文件路径"}},
+                     "required": ["path"]}},
+    {"name": "binowl_lang",
+     "description": "语言运行时判据（Go pclntab magic+buildinfo / Rust .comment"
+                    "+符号族+源路径残留）。深解析不在范围（指路 GoReSym/redress）；"
+                    "magic 必要非充分。",
+     "inputSchema": {"type": "object",
+                     "properties": {"path": {"type": "string",
+                                             "description": "待分析 ELF/PE 文件路径"}},
+                     "required": ["path"]}},
 ]
 
-_TOOL_FUNCS = {"binowl_info": tool_info, "binowl_map": tool_map}
+def tool_packers(path):
+    """MCP 工具 binowl_packers：PE 壳家族判据（节名签名表，双层判据
+    verified/documented）。命中=in-known-list；未命中=not-in-known-list
+    （≠ 未加壳，R77）。纯函数，返回可 JSON 序列化 dict。"""
+    p = _require_path({"path": path if not isinstance(path, dict) else path.get("path")})
+    data = open(p, "rb").read()
+    from .packers import detect_packer_family
+    return detect_packer_family(data)
+
+
+def tool_tail(path):
+    """MCP 工具 binowl_tail：容器尾部 blob 判据（PNG IEND 后/PE overlay〔cert
+    合法居民〕/GGUF 末张量后）。载荷恒含 limitations 列表（12-02 协议）。"""
+    p = _require_path({"path": path if not isinstance(path, dict) else path.get("path")})
+    data = open(p, "rb").read()
+    from .tail import detect_tail
+    return detect_tail(data)
+
+
+def tool_entropy(path):
+    """MCP 工具 binowl_entropy：熵判据（块级中位熵判定，R45；高熵≠恶意、
+    不区分加密与压缩，R77——incompleteness 一等公民字段）。"""
+    p = _require_path({"path": path if not isinstance(path, dict) else path.get("path")})
+    from . import entropy as _ent
+    fmt, rows = _ent.section_entropies(p)
+    ov = _ent.overall(p)
+    return {"format": fmt, "overall": ov, "sections": [
+        {"name": n, "entropy": round(e, 3),
+         "median_block": (round(m, 3) if m is not None else None), "size": s}
+        for (n, e, m, s) in rows],
+        "incompleteness": ["高熵≠恶意（合法压缩/加密资源同域）",
+                           "not-high≠未加壳（低熵 stub 家族）",
+                           "熵不区分加密与压缩（结构判据→packers/tail）"]}
+
+
+def tool_lang(path):
+    """MCP 工具 binowl_lang：语言运行时判据（Go pclntab magic+buildinfo /
+    Rust .comment+符号族+源路径残留）。深解析不在范围（指路 GoReSym/
+    redress）；magic 必要非充分（R43/R77）。"""
+    p = _require_path({"path": path if not isinstance(path, dict) else path.get("path")})
+    from . import lang as _lang
+    lang, info = _lang.analyze(p)
+    out = {"lang": lang, "incompleteness": [
+        "magic/字符串判据=必要非充分（可伪造，R43 分层）",
+        "不恢复函数名/类型（深解析→GoReSym/redress）",
+        "buildinfo/.comment 可被构建配置改写"]}
+    if info:
+        out.update(info)
+    return out
+
+
+_TOOL_FUNCS = {"binowl_info": tool_info, "binowl_map": tool_map,
+               "binowl_packers": tool_packers, "binowl_tail": tool_tail,
+               "binowl_entropy": tool_entropy, "binowl_lang": tool_lang}
 
 
 # ── JSON-RPC 分发 ──────────────────────────────────────────────

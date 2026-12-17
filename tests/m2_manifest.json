@@ -246,6 +246,48 @@
       "provenance": "SELF-BUILT redistributable anchor (M2.5d, 2026-11-22) — 'distro-style' dynamic PIE: Full RELRO + 12 versioned GLIBC imports + 23 RELA + strip + no .comment; replaces bin_ls.elf as ELF test anchor",
       "path": "tests/fixtures/dyn_ls",
       "sha256": "c827b452776dacd1ec77059953efebca46e273019c855629827b9cb61172a3f1"
+    },
+    {
+      "name": "evil_secnames.exe",
+      "kind": "pe",
+      "build_cmd": "python3 tests/make_evil_names.py (minipe.exe .text 8B -> <script)",
+      "expect": {
+        "family": null,
+        "packer_version": null,
+        "compiler": null,
+        "stripped": null,
+        "_source": "minipe.exe .text 8B 等长注入 <script；fp 无 MSVC/Rich 证据（三元组 none）"
+      },
+      "path": "tests/fixtures/evil_secnames.exe",
+      "sha256": "e709aebd47a90fcc33710d0f71d556584e7f2dd7226bdec26cfe03d02407ea36"
+    },
+    {
+      "name": "go_stripped.elf",
+      "kind": "elf-go",
+      "build_cmd": "go build -trimpath -ldflags=-s -w -o @OUT hello.go",
+      "expect": {
+        "family": null,
+        "packer_version": null,
+        "compiler": null,
+        "stripped": true,
+        "_source": "M2.6 lang 判据样本：pclntab magic go1.20+ / buildinfo 完整 / symtab 空——fp 三元组无 C 编译器证据"
+      },
+      "path": "tests/fixtures/go_stripped.elf",
+      "sha256": "973a54d2fadcc57bd7004eda90154d932c804d4d086978173d90718dc0489400"
+    },
+    {
+      "name": "rust_stripped.elf",
+      "kind": "elf-rust",
+      "build_cmd": "rustc -C strip=symbols (rustc 1.100.1 stable)",
+      "expect": {
+        "family": null,
+        "packer_version": null,
+        "compiler": "GCC: (Debian 14.2.0-19) 14.2.0",
+        "stripped": true,
+        "_source": "M2.6 lang 样本：.comment rustc 1.100.1 strip 后仍在 + library/std 源路径残留；fp compiler 实测=GCC 串（rustc 调系统链接器副作用——语言层真相由 lang 模块补，fp 抓链接器不误判为矛盾）"
+      },
+      "path": "tests/fixtures/rust_stripped.elf",
+      "sha256": "ebb8b2b8f98372d6db6c3049557594259712a16a592e489d0c322005a086456a"
     }
   ]
 }

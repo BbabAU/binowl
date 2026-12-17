@@ -59,6 +59,11 @@ def main(argv=None):
     if argv and argv[0] == "mcp":
         from . import mcp
         return mcp.serve()
+    # B1（2026-12-16）：`binowl html` 聚合渲染门面——内核侧短路（mcp 同构：
+    # JSON 聚合门面之后的 HTML 聚合门面，横向 import 豁免，MP-0 修订入 TASKLOG）。
+    if argv and argv[0] == "html":
+        from . import html
+        return html.main(argv[1:])
     # BMP v1（2026-12-01，PROTOCOL.md MP-2）：功能子命令由 registry 自动发现分发——
     # 模块自带 MODULE_META 即接入（原 fp/map/iat 三个手工分发块收编），删模块即拆卸，内核零修改。
     if argv and not argv[0].startswith("-"):

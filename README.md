@@ -147,14 +147,45 @@ A miss is **never** reported as "clean": the output pins the semantics to
 renamed sections and post-packing strip all evade a name blacklist, so a
 `family: unknown` verdict can never be read as a safety claim.
 
-### 6. MCP server (stdio)
+### 6. CLI: entropy & language-runtime criteria
+
+```bash
+binowl entropy samples/packed.exe   # block-median entropy verdict (R45)
+binowl lang    samples/cli-go       # Go/Rust runtime fingerprint
+```
+
+`entropy` judges by **4 KiB block-median entropy** (whole-file entropy is
+display-only — whole-file thresholds fail on small PE samples); verdict tiers
+high / suspicious / normal. `lang` identifies Go (pclntab magic generation +
+`go version -m`-grade buildinfo: GOOS/GOARCH/build flags — survives stripping)
+and Rust (`.comment` rustc version + symbol family + source-path residue), and
+explicitly does *not* recover symbols (deep analysis → GoReSym/redress).
+
+### 7. CLI: single-file interactive HTML report
+
+```bash
+binowl html samples/packed.exe -o report.html
+```
+
+One self-contained HTML file (zero external links, offline-readable) covering
+all domains: triage, checksec, fingerprint, packers, tail blobs, entropy and
+lang criteria, memory map, dynamic linking — plus a first-class
+**limitations panel** aggregating every domain's boundary statements.
+
+### 8. MCP server (stdio)
 
 ```bash
 binowl mcp
 ```
 
 Speaks JSON-RPC over stdio (echoes MCP protocol version `2025-06-18`),
-exposing the tools `info` (one-shot triage) and `map` (segment/section map).
+exposing **six tools**: `binowl_info` (one-shot triage), `binowl_map`
+(segment/section map), `binowl_packers` (packer family criteria),
+`binowl_tail` (container tail blobs), `binowl_entropy` (block-median
+entropy), `binowl_lang` (language runtime criteria). Every payload carries a
+**`limitations` / `incompleteness`** field — a structured list of what the
+result does *not* claim, so agents reason about confidence, not just parse
+output.
 Point any MCP client at it, e.g. for Claude Desktop:
 
 ```json
@@ -171,7 +202,7 @@ Point any MCP client at it, e.g. for Claude Desktop:
 >>> import binowl
 >>> binowl.__version__
 '0.2.0'
->>> from binowl import elf, pe, fingerprint, map
+>>> from binowl import elf, pe, fingerprint, map, entropy, lang, html
 ```
 
 ## Sample output
@@ -190,8 +221,11 @@ Nr  Name                     Type           Address                   Off       
 
 ## Use with AI agents (MCP)
 
-binowl ships an MCP stdio server exposing two tools: `binowl_info` (triage
-summary) and `binowl_map` (segment/section views). Every tool payload carries a
+binowl ships an MCP stdio server exposing **six tools**: `binowl_info`
+(triage summary), `binowl_map` (segment/section views), `binowl_packers`
+(packer family criteria), `binowl_tail` (container tail blobs),
+`binowl_entropy` (block-median entropy verdict) and `binowl_lang`
+(Go/Rust runtime criteria). Every tool payload carries a
 **`limitations`** field — a structured list of what the result does *not* claim
 (stripped binaries, packed samples, byte-level-only observations), so agents
 can reason about confidence, not just parse output.

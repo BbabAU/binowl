@@ -262,3 +262,30 @@ def test_cli_mcp_short_circuit_preserves_file_analysis():
                        capture_output=True, text=True, cwd=REPO)
     assert r.returncode == 0
     assert "Entry: 0x10b0" in r.stdout and "Checksec:" in r.stdout
+
+
+def test_b2_tools_list_six():
+    """B2-H2：MCP 工具清单六工具（12-01 三身份欠账补齐：判据模块全接入）。"""
+    from binowl import mcp as M
+    r = M.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    names = {t["name"] for t in r["result"]["tools"]}
+    assert {"binowl_info", "binowl_map", "binowl_packers",
+            "binowl_tail", "binowl_entropy", "binowl_lang"} <= names
+
+
+def test_b2_lang_tool_contract():
+    """B2-H2：lang 工具载荷恒含 incompleteness（12-02 limitations 协议契约）。"""
+    import os
+    from binowl import mcp as M
+    go = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "go_stripped.elf")
+    if not os.path.exists(go):
+        import pytest
+        pytest.skip("go 样本未入库")
+    r = M.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {"name": "binowl_lang", "arguments": {"path": go}}})
+    payload = r["result"]["content"][0]["text"]
+    import json as _j
+    d = _j.loads(payload)
+    assert d["lang"] == "go"
+    assert len(d["incompleteness"]) >= 3
+    assert d["goversion"] == "go1.22.12"

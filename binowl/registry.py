@@ -11,8 +11,8 @@ import os
 import re
 import sys
 
-# MP-0 内核清单（修订内核 = TASKLOG 必记）
-KERNEL_MODULES = ("cli", "elf", "pe", "mcp", "registry")
+# MP-0 内核清单（修订内核 = TASKLOG 必记；2026-12-16 +html：HTML 聚合门面，mcp 同构）
+KERNEL_MODULES = ("cli", "elf", "pe", "mcp", "registry", "html")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 META_REQUIRED = ("key", "title", "since")
 
