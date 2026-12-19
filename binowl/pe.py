@@ -5,6 +5,8 @@
 import struct
 import sys
 
+from binowl._render import p as _p
+
 MACHINES = {0x014C: "i386", 0x8664: "AMD64", 0x01C0: "ARM", 0xAA64: "ARM64"}
 SUBSYS = {1: "Native", 2: "GUI", 3: "Console", 5: "OS/2", 9: "CE GUI"}
 
@@ -68,8 +70,15 @@ def rva_to_raw(rva, sections):
 
 
 def cstr(data, off):
-    """读 data[off:] 起的 NUL 结尾 ASCII 串（cstr = C-string），供导入/导出表名称解析。"""
-    end = data.index(b"\x00", off)
+    """读 data[off:] 起的 NUL 结尾 ASCII 串（cstr = C-string），供导入/导出表名称解析。
+    2026-12-19 真实样本校准（dataset-packed-pe MEW）：off=None（rva 无文件背衬）/
+    越界/无 NUL 结尾均安全降级不抛异常——壳压缩后节表声明的 raw 范围可超出
+    实际文件长度（rva_to_raw 第三层边界：前两层=虚拟尾 11-24/NOBITS RawSize=0）。"""
+    if off is None:
+        return ""
+    end = data.find(b"\x00", off)
+    if end == -1:
+        return data[off:].decode("ascii", "replace") if off < len(data) else ""
     return data[off:end].decode("ascii", "replace")
 
 
@@ -89,24 +98,37 @@ def parse_exports(data, dirs, sections):
     if not exp_rva:
         return None
     off = rva_to_raw(exp_rva, sections)
-    if off is None:
+    if off is None or off + 40 > len(data):
         return None
     (_char, _ts, _maj, _min, name_rva, base, nfuncs, nnames,
      eat_rva, names_rva, ords_rva) = struct.unpack_from("<IIHHIIIIIII", data, off)
     dll = cstr(data, rva_to_raw(name_rva, sections))
 
-    # EAT 全表（含纯序号项）
-    eat = [struct.unpack_from("<I", data, rva_to_raw(eat_rva, sections) + i * 4)[0]
-           for i in range(nfuncs)]
-    # 名字表 + 序号表 → EAT 索引
-    named = {}
-    for i in range(nnames):
-        s_rva = struct.unpack_from("<I", data, rva_to_raw(names_rva, sections) + i * 4)[0]
-        eat_idx = struct.unpack_from("<H", data, rva_to_raw(ords_rva, sections) + i * 2)[0]
-        named[eat_idx] = cstr(data, rva_to_raw(s_rva, sections))
+    # ---- 边界（2026-12-19 第七刀 exports 同族修复，与 import 族同款语义）----
+    # 三缺全补：rva_to_raw None 防护 / 逐项读边界=截断终止 / 循环上限由实际文件
+    # 尺寸约束（nfuncs/nnames 攻击者可控——防巨循环 DoS；真实 PE 导出最多数万）。
+    def _table(rva, item_sz, count):
+        base_off = rva_to_raw(rva, sections)
+        if base_off is None:
+            return []
+        out = []
+        for i in range(min(count, 1 << 20)):
+            o = base_off + i * item_sz
+            if o + item_sz > len(data):
+                break                      # 截断终止：声明范围超出实际文件
+            out.append(struct.unpack_from("<I" if item_sz == 4 else "<H", data, o)[0])
+        return out
 
-    exports = [(named.get(i), base + i, eat[i]) for i in range(nfuncs)]
-    return {"dll": dll, "base": base, "nfuncs": nfuncs, "exports": exports}
+    eat = _table(eat_rva, 4, nfuncs)
+    name_rvas = _table(names_rva, 4, nnames)
+    ord_idx = _table(ords_rva, 2, nnames)
+    named = {}
+    for s_rva, eat_idx in zip(name_rvas, ord_idx):
+        if eat_idx < len(eat):            # 索引超界项跳过（不污染命名表）
+            named[eat_idx] = cstr(data, rva_to_raw(s_rva, sections))
+
+    exports = [(named.get(i), base + i, eat[i]) for i in range(len(eat))]
+    return {"dll": dll, "base": base, "nfuncs": len(eat), "exports": exports}
 
 
 def parse(path):
@@ -156,7 +178,10 @@ def parse(path):
     imp_rva, imp_sz = dirs[1]
     if imp_rva:
         off = rva_to_raw(imp_rva, sections)
-        while off is not None and data[off:off + 20] != b"\x00" * 20:
+        # 2026-12-19 真实样本校准（MEW）：节表声明 raw 范围可超出实际文件——
+        # 换算出的 off 可落在文件末尾/之外，原 while 只认全零 descriptor 不查边界，
+        # data[off:off+20]=b"" ≠ 20 零字节 → 越界 unpack 抛异常拖垮全解析链。
+        while off is not None and off + 20 <= len(data) and data[off:off + 20] != b"\x00" * 20:
             int_rva, _ts2, _fwd, name_rva, iat_rva = struct.unpack_from("<IIIII", data, off)
             dll = cstr(data, rva_to_raw(name_rva, sections))
             funcs = []
@@ -175,7 +200,8 @@ def parse(path):
                     funcs.append("#%d" % (val & 0xFFFF))
                 else:
                     ho = rva_to_raw(val, sections)
-                    funcs.append(cstr(data, ho + 2))   # 跳过 2 字节 hint
+                    # 2026-12-19 MEW 校准：无文件背衬的 hint/name RVA 不得进 cstr 拼接
+                    funcs.append(cstr(data, ho + 2) if ho is not None else "?unmapped-rva")
                 toff += step
             imports.append((dll, funcs))
             off += 20
@@ -208,13 +234,13 @@ def main(argv=None):
     else:
         print("Exports:    %s (base=%d, %d funcs)" % (ex["dll"], ex["base"], ex["nfuncs"]))
         for (nm, ordinal, rva) in ex["exports"]:
-            print("  ord %-4d  RVA 0x%04X  %s" % (ordinal, rva, nm if nm else "(ordinal-only)"))
+            print("  ord %-4d  RVA 0x%04X  %s" % (ordinal, rva, _p(nm) if nm else "(ordinal-only)"))
     print("Sections (%d):" % r["nsect"])
     for (va, vs, rp, rs, nm) in r["sections"]:
-        print("  %-8s VA=0x%08x VSize=0x%x RawPtr=0x%x RawSize=0x%x" % (nm, va, vs, rp, rs))
+        print("  %-8s VA=0x%08x VSize=0x%x RawPtr=0x%x RawSize=0x%x" % (_p(nm), va, vs, rp, rs))
     print("Imports:")
     for (dll, funcs) in r["imports"]:
-        print("  %s: %s" % (dll, ", ".join(funcs)))
+        print("  %s: %s" % (_p(dll), ", ".join(_p(x) for x in funcs)))
     rh = r["rich"]
     if rh is None:
         print("Rich:       (none)")

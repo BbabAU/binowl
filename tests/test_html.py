@@ -170,3 +170,16 @@ def test_b2_escaping_covers_new_domain():
     # 沿用 B1 H3 断言模式：转义形式在（表格单元/熵表节名列），裸注入不在
     assert "&lt;script" in out          # entropy 节名列转义后必在
     assert "<td>&lt;script&lt;/td>" not in out  # 裸闭标签嵌套形态不出现
+
+
+def test_help_discovers_html_subcommand():
+    """可发现性回归（2026-12-19 第八刀）：`binowl --help` 必须列出 html 子命令——
+    此前内核短路在 argparse 之前，子命令对陌生人不可见（五刀「无入口」误判的真相）。"""
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-m", "binowl.cli", "--help"],
+                       capture_output=True, timeout=15)
+    out = r.stdout.decode("utf-8", "replace")
+    assert r.returncode == 0
+    assert "binowl html" in out and "-o OUT" in out, "help 须含 html 子命令及其真实参数形态"
+    assert "binowl mcp" in out and "binowl modules" in out

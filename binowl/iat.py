@@ -72,7 +72,10 @@ def parse_iat(data):
     if off is None:
         return []
     out = []
-    while True:
+    # 2026-12-19 真实样本校准（MEW）：节表声明 raw 范围可超出实际文件——descriptor
+    # 循环与 thunk/hint 读取均须边界检查，越界=截断终止（与 ILT 先终止同语义），
+    # 不得让 unpack 越界异常拖垮全判定链（R70 不可读→声明）。
+    while off is not None and off + 20 <= len(data):
         ilt_rva, _ts, _fwd, name_rva, iat_rva = struct.unpack_from("<IIIII", data, off)
         if ilt_rva == 0 and name_rva == 0 and iat_rva == 0:
             break                                        # 全零终止 descriptor
@@ -82,6 +85,10 @@ def parse_iat(data):
         entries = []
         i = 0
         while True:
+            if iat_off is not None and iat_off + i * tsz + tsz > len(data):
+                break                                    # IAT 表读越界=截断终止
+            if ilt_off is not None and ilt_off + i * tsz + tsz > len(data):
+                break                                    # ILT 表读越界=截断终止
             iat_val = struct.unpack_from("<Q" if tsz == 8 else "<I", data, iat_off + i * tsz)[0] \
                 if iat_off is not None else 0
             ilt_val = struct.unpack_from("<Q" if tsz == 8 else "<I", data, ilt_off + i * tsz)[0] \
@@ -96,7 +103,7 @@ def parse_iat(data):
                 ordinal = ref & 0xFFFF
             elif ref is not None:
                 hn_off = rva_to_raw(ref & 0x7FFFFFFF, sections)
-                if hn_off is not None:
+                if hn_off is not None and hn_off + 2 <= len(data):
                     hint = struct.unpack_from("<H", data, hn_off)[0]
                     name = cstr(data, hn_off + 2)
             state = "NOILT" if ilt_val is None else \

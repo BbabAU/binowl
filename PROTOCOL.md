@@ -44,7 +44,7 @@ MODULE_META = {
 反例入册：`runtime.py` 自 11-24 起有 `main()` 但内核未接线=功能休眠——v1 起按本条如实声明 `cli_key=None`（纯库模块），「有 main 未接线」的模糊状态不复存在。
 
 ### MP-2 自动发现（零注册）
-`registry.py` 扫描包目录（跳过内核与 `__init__.py`），importlib 逐个加载并收集 `MODULE_META`：
+`registry.py` 扫描包目录（跳过内核、`__init__.py` 与 **`_` 前缀内部模块**——协议 v1.3 修订 2026-12-19：`_` 前缀=私有实现细节（Python 惯例）非功能模块，不得提供 CLI/MCP 面、不参与 conformance，首例 `_render.py` 打印层共享 sanitize），importlib 逐个加载并收集 `MODULE_META`：
 1. **加文件即接入，删文件即拆卸**——pyproject、CI、docstring 清单、CLI 分发块全部自动随动，无需编辑；
 2. **防御式加载**：单模块 import 失败 → 该模块标记 BROKEN（错误串入册），主程序与其余模块不受影响（降级不崩溃——pluggy 共识）；
 3. **确定性**：扫描按文件名排序，注册表顺序稳定；

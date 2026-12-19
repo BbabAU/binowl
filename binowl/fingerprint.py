@@ -47,9 +47,36 @@ ANTI_DEBUG_NEG_NOTE = ("判据经构造样本 ground truth + 系统负样本（2
 
 
 def _elf_shnum(data):
-    """净室直读 ELF 头 e_shnum（ELF64@0x3C / ELF32@0x2C），不依赖解析器"""
-    off = 0x3C if data[4] == 2 else 0x2C
-    return struct.unpack_from("<H", data, off)[0]
+    """净室直读 ELF 头 e_shnum（ELF64@0x3C / ELF32@0x30），不依赖解析器。
+
+    2026-12-19 修正：原注「ELF32@0x2C」是 e_phnum 的位置（ELF32 e_shnum 真值 0x30）——
+    11 月凭记忆写入，ELF32 此前零真实覆盖；真实样本 Linux.Encoder.1 i386（UPX 壳、
+    e_shnum==0）因此被判成 !=0 → UPX 判据漏报。readelf -h + 结构体逐字段数各定标。"""
+    off = 0x3C if data[4] == 2 else 0x30
+    return struct.unpack_from("<H" if data[5] == 1 else ">H", data, off)[0]
+
+
+def _elf_shdrs(data):
+    """净室直读 ELF 节表 → (shdrs, strtab)；shnum==0 / 越界 → (None, None)。
+    shdrs 元组 = (name_off, type, flags, addr, file_off, size)。
+    ELF64 与 ELF32 共用（2026-12-19 ELF32 校准：原两份 ELF64 写死的同体拷贝收编——
+    i386/ARM 真实样本撞出崩溃；ELF64 sh_flags 为 Xword(8B)，节头宽 64 vs 40）。"""
+    if _elf_shnum(data) == 0:
+        return None, None
+    is64 = data[4] == 2
+    end = "<" if data[5] == 1 else ">"
+    PTR = "Q" if is64 else "I"
+    (_t, _m, _v, _e, _ph, e_shoff, _f, _eh, _pe, _pn, e_shentsize,
+     e_shnum, e_shstrndx) = struct.unpack_from(end + "HHI" + PTR * 3 + "IHHHHHH", data, 16)
+    if not e_shoff or e_shoff + e_shnum * e_shentsize > len(data):
+        return None, None
+    fmt = end + ("II" + PTR * 4 + "IIII" if is64 else "IIIIIIIIII")
+    shdrs = [struct.unpack_from(fmt, data, e_shoff + i * e_shentsize)
+             for i in range(e_shnum)]
+    if e_shstrndx >= len(shdrs):
+        return None, None
+    sn = shdrs[e_shstrndx]
+    return shdrs, data[sn[4]:sn[4] + sn[5]]
 
 
 def _elf_upx(data):
@@ -70,20 +97,10 @@ def _shname(strtab, name_off):
 def _elf_comment_and_symtab(data):
     """净室自读节表：返回 (.comment 首条串|None, has_symtab|None)
     shnum==0 → (None, None)。独立于 elf.parse，判据零依赖深解析器。"""
-    if _elf_shnum(data) == 0:
+    shdrs, strtab = _elf_shdrs(data)
+    if shdrs is None:
         return None, None
-    end = "<" if data[5] == 1 else ">"
-    (_t, _m, _v, _e, e_phoff, e_shoff, _f, _eh, _pe, _pn, _se,
-     e_shnum, e_shstrndx) = struct.unpack_from(end + "HHIQQQIHHHHHH", data, 16)
-    shdrs = []
-    for i in range(e_shnum):
-        (sh_name, sh_type, _fl, sh_addr, sh_offset, sh_size,
-         _lk, _in, _al, _es) = struct.unpack_from(end + "IIQQQQIIQQ", data, e_shoff + i * _se)
-        shdrs.append((sh_name, sh_type, sh_offset, sh_size))
-    if not shdrs or e_shstrndx >= len(shdrs):
-        return None, None
-    sn_off, sn_size = shdrs[e_shstrndx][2], shdrs[e_shstrndx][3]
-    strtab = data[sn_off:sn_off + sn_size]
+    shdrs = [(sh[0], sh[1], sh[4], sh[5]) for sh in shdrs]   # (name_off, type, file_off, size)
 
     comment, has_symtab = None, False
     for sh in shdrs:
@@ -209,19 +226,25 @@ def decode_rich_compiler(pairs):
     CodeView PRODID 枚举，证据见模块头）、role=_prodid_role(name)；未命中
     prodid → name=None/role=None（诚实降级，不猜）。
 
-    family 判据（O1 精化，旧值域 [0x80,0x105] 收窄到 VS2015+ 工具群段）：
+    family 判据（O1 精化 + 2026-12-19 真实样本修正）：
       msvc_modern : 存在 prodid∈[0xFD,0x10E]（AliasObj1400…Utc1900_POGO_O_CPP，
-                    VS2015+ 全系工具，含 Linker1400/Implib1400/Utc1900_*）且
-                    build≥0x7000。VS2008 系（Implib900=0x93 等 0x91–0x97 区）
-                    正确排除——旧域会把纯 VS2008 产物误判 modern。
-      msvc_legacy : 全部 prodid≤216 且 build<0x8000（非 modern 的老时代产物）
+                    VS2015+ 全系工具，含 Linker1400/Implib1400/Utc1900_*）。
+                    prodid 区间本身即 VS2015+ 工具标记，天然排除 VS2008 系
+                    （Implib900=0x93 不在区间）。
+      msvc_legacy : 全部 prodid≤216（VS2012 及更早工具段）。
       其他        : ("unknown", None)
-    顶层串：msvc_modern → "MSVC(modern, b<build>)"，b 锚定**本次构建时刻**：
-    取 role==linker 条目（链接一次成产物，build=本次 link 版本）——O1'' 修正
-    （2026-12-05 双样本定标）：CRT 静态库对象会把多代历史 build 并入 Rich
-    （hello.exe 实测 count 最大的 compiler 条目 b27412/30034 均为 CRT 时代，
-    本次实际工具链 30159 仅 count=1），compiler-count 最大者 ≠ 本次编译器；
-    无 linker 条目时回退 compiler 条目（count 最大），再回退 modern 域最大。
+    2026-12-19 真实样本双门修正（theZoo ElectroRAT/CryptoLocker 逐门实证）：
+      * 旧 modern 门的 build≥0x7000 是 O1'' 用 VS2019 样本（30159）定标的
+        残留条件——VS2015（23026=0x59D2）/VS2017（26213~28612）全系被误伤
+        成 unknown；区间已足够排除 VS2008，该条件冗余且有害，删除。
+      * 旧 legacy 门的 build<0x8000 被 VS2012 Update 3（60610=0xECC2）实证
+        打破——老时代 build 也会超 0x8000，删除。
+    顶层串（modern/legacy 对称）：b 锚定**本次构建时刻**——取 role==linker
+    条目（链接一次成产物，build=本次 link 版本）——O1'' 修正（2026-12-05 双
+    样本定标）：CRT 静态库对象会把多代历史 build 并入 Rich（hello.exe 实测
+    count 最大的 compiler 条目 b27412/30034 均为 CRT 时代，本次实际工具链
+    30159 仅 count=1），compiler-count 最大者 ≠ 本次编译器；无 linker 条目时
+    回退 compiler 条目（count 最大），再回退域内最大/tools 计数。
 
     已知限制（O1' 残余，2026-12-05 定标后）：
       * Utc1900 段（0x104/0x105）复用**已实证**：VS2015（msobj140 枚举起源）
@@ -241,8 +264,7 @@ def decode_rich_compiler(pairs):
     for e in entries:
         e["name"] = _PRODID_NAMES.get(e["prodid"])
         e["role"] = _prodid_role(e["name"]) if e["name"] else None
-    modern = [e for e in entries
-              if 0x00FD <= e["prodid"] <= 0x010E and e["build"] >= 0x7000]
+    modern = [e for e in entries if 0x00FD <= e["prodid"] <= 0x010E]
     if modern:
         linkers = [e for e in modern if e["role"] == "linker"]
         compilers = [e for e in modern if e["role"] == "compiler"]
@@ -250,9 +272,17 @@ def decode_rich_compiler(pairs):
                       max(compilers, key=lambda e: e["count"]) if compilers
                       else max(modern, key=lambda e: e["count"]))
         return "msvc_modern", "MSVC(modern, b%d)" % comp_entry["build"], entries
-    legacy = all(e["prodid"] <= 216 and e["build"] < 0x8000 for e in entries)
+    legacy = all(e["prodid"] <= 216 for e in entries)
     if legacy:
-        return "msvc_legacy", "MSVC(legacy, %d tools)" % len(entries), entries
+        linkers = [e for e in entries if e["role"] == "linker"]
+        compilers = [e for e in entries if e["role"] == "compiler"]
+        if linkers:
+            comp = "MSVC(legacy, b%d)" % max(linkers, key=lambda e: e["count"])["build"]
+        elif compilers:
+            comp = "MSVC(legacy, b%d)" % max(compilers, key=lambda e: e["count"])["build"]
+        else:
+            comp = "MSVC(legacy, %d tools)" % len(entries)
+        return "msvc_legacy", comp, entries
     return "unknown", None, entries
 
 
@@ -261,21 +291,9 @@ def _elf_exec_sections(data):
 
     SHT_NOBITS（.bss）无文件内容，跳过。shnum==0（UPX）→ 空列表。
     """
-    if _elf_shnum(data) == 0:
+    shdrs, strtab = _elf_shdrs(data)
+    if shdrs is None:
         return []
-    end = "<" if data[5] == 1 else ">"
-    (_t, _m, _v, _e, _ph, e_shoff, _f, _eh, _pe, _pn, e_shentsize,
-     e_shnum, e_shstrndx) = struct.unpack_from(end + "HHIQQQIHHHHHH", data, 16)
-    shdrs = []
-    for i in range(e_shnum):
-        (sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size,
-         _lk, _in, _al, _es) = struct.unpack_from(end + "IIQQQQIIQQ",
-                                                  data, e_shoff + i * e_shentsize)
-        shdrs.append((sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size))
-    if not shdrs or e_shstrndx >= len(shdrs):
-        return []
-    sn = shdrs[e_shstrndx]
-    strtab = data[sn[4]:sn[4] + sn[5]]
 
     return [(_shname(strtab, s[0]), s[3], s[4], s[5]) for s in shdrs
             if s[1] != 8 and s[2] & 0x4]  # 非 NOBITS ∧ EXECINSTR
@@ -439,7 +457,11 @@ def fingerprint(path):
         if rich is not None:
             fam_rich, compiler, entries = decode_rich_compiler(rich["pairs"])
             ev.append("Rich 头 %d 对 → %s（DOS stub 幸存）" % (len(entries), fam_rich))
-            ev.append("compiler: " + compiler)
+            # 2026-12-19 真实样本首跑修正（CryptoLocker/theZoo）：Rich 在但无编译器
+            # 角色 prodid 时 decoder 按契约返回 None——证据行不得对 None 拼接（诚实
+            # 降级要落到证据文本层，不能只在字段层）。
+            ev.append("compiler: %s" % (compiler if compiler
+                     else "None（Rich 在但未命中编译器角色 prodid——诚实降级不猜）"))
         else:
             compiler = None
         return {"format": "PE", "family": family, "packer_version": ver,

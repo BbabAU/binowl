@@ -73,7 +73,12 @@ def main(argv=None):
             return entry["_mod"].main(argv[1:])
     ap = argparse.ArgumentParser(
         prog="binowl.cli",
-        description="binowl 统一入口：自动识别 ELF/PE 并输出分诊解析报告")
+        description="binowl 统一入口：自动识别 ELF/PE 并输出分诊解析报告",
+        epilog=("子命令（2026-12-19 可发现性修复：此前短路在 help 之前，对陌生人不可见）：\n"
+                "  binowl html <file> [-o OUT] [--stdout]      聚合 HTML 报告（自包含零外链，默认 <file>.html）\n"
+                "  binowl mcp                                 MCP stdio 服务器\n"
+                "  功能子命令（fp/map/iat/packers/tail/entropy/lang…）自省：binowl modules"),
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="待分析的二进制文件")
     ap.add_argument("--format", choices=["auto", "elf", "pe"], default="auto",
                     help="强制指定格式（默认 auto：magic 字节自动识别）")

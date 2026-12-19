@@ -324,7 +324,16 @@ def render_report(path):
 
     pk_body = _kv("family", pk_res["family"] or "(none)")
     pk_body += _kv("判据语义", pk_res["semantic"])
-    pk_body += _kv("已知家族表", ", ".join(pk_res["known_families"]))
+    # 消费端防御读取：命中态曾缺 known_families → 任何壳命中样本渲染 KeyError
+    # （12-16 潜伏 bug，2026-12-19 加壳 ELF 校准抓出；返回形状已同步补全）
+    pk_body += _kv("已知家族表", ", ".join(pk_res.get("known_families", [])) or "(n/a)")
+    _ph = pk_res.get("packheader")
+    if _ph:   # ELF UPX PackHeader 事实（2026-12-19 M3.4③）：已验证语义与声明值分列，不混写
+        pk_body += _kv("头版本 / 格式", "%d / %d (%s)" % (_ph["version"], _ph["format"], _ph["format_name"]))
+        pk_body += _kv("压缩方法 / 级别", "%s / %d" % (_ph["method_name"], _ph["level"]))
+        pk_body += _kv("原始大小 u_file_size", "%d（已独立验证语义）" % _ph["u_file_size"])
+        pk_body += _kv("u_len / c_len", "%d / %d（声明值，语义未独立验证）" % (_ph["u_len"], _ph["c_len"]))
+        pk_body += _kv("壳自身版本", pk_res.get("stub_version") or "(n/a)")
 
     if tl_res is None:
         tl_body = '<div class="lim-item">%s</div>' % _esc(
@@ -398,6 +407,18 @@ def render_report(path):
     else:
         lg_body = '<div class="ok-item">unknown（未见 Go/Rust 判据特征）</div>'
         lims.append(("lang", "未命中≠非 Go/Rust（判据必要非充分，可剥离/混淆）"))
+    # PE 非 MSVC 工具链字符串提示（B1，文献层）——已加壳时字符串可能属于壳 stub
+    try:
+        tc = _lg.toolchain_hints(data, bool((pk_res or {}).get("family")))
+    except Exception as e:  # noqa: BLE001
+        tc = []
+        lims.append(("lang", "toolchain_hints 不可用：%s" % str(e)))
+    if tc:
+        lg_body += "".join(
+            _kv("工具链提示（documented）", _esc("%s｜%s｜%s" % (
+                h["toolchain"], "; ".join(h["evidence"]), h["scope"]))) for h in tc)
+        lims.append(("lang", "工具链提示=字符串级文献判据，可剥离可伪造；已加壳文件的字符串可能属于壳"
+                             "stub 而非原程序；未命中≠MSVC——R77"))
     lim_body = "".join(
         '<div class="lim-item"><b>[%s]</b> %s</div>' % (_esc(src), _esc(d))
         for src, d in lims) or '<div class="ok-item">无 limitations（各域无保留）</div>'

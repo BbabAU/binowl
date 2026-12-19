@@ -81,7 +81,11 @@ ver_installed = next((ln.split(":", 1)[1].strip()
                       if ln.startswith("Version")), "?")
 r = run([sys.executable, "-c", "import binowl;print(binowl.__version__)"], cwd=REPO)
 ver_source = r.stdout.strip()
-check("G2", "版本单一来源一致", ver_installed == ver_source == "0.1.0",
+import re
+# 2026-12-19：原钉死 "0.1.0"——11-18 写入后无人再跑本脚本，版本已到 0.3.0，本项假失败数周。
+# 改成本意：安装值 == 源码值且形如 N.N.N；不再钉具体版本。
+check("G2", "版本单一来源一致（安装值==源码值，形如 N.N.N）",
+      ver_installed == ver_source and bool(re.fullmatch(r"\d+\.\d+\.\d+", ver_source)),
       "installed=%s source=%s" % (ver_installed, ver_source))
 
 r = run([PYV, "-c", "import binowl;print(binowl.__file__)"], cwd="/tmp")
@@ -145,7 +149,10 @@ except Exception as e:  # noqa: BLE001 —— 验证器要给出一行可读失�
 # ── G4 回归常绿 ────────────────────────────────────────────
 r = run([sys.executable, "-m", "pytest", "-q"], cwd=REPO, timeout=300)
 log("evidence_m25a_pytest.log", r.stdout + r.stderr)
-check("G4", "源码树 pytest 常绿", "123 passed" in r.stdout,
+# 2026-12-19：原钉死 "123 passed"（同上）；改成本意：零 failed、零 error、passed>0——passed 数随测试集增长。
+_m = re.search(r"(\d+) passed", r.stdout)
+check("G4", "源码树 pytest 常绿（零失败零错误，passed>0）",
+      bool(_m) and "failed" not in r.stdout and "error" not in r.stdout.lower(),
       (r.stdout.strip().splitlines() or ["?"])[-1])
 
 # ── 汇总 ──────────────────────────────────────────────────

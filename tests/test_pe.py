@@ -182,3 +182,30 @@ def test_minidll_crosscheck_objdump(minidll):
     else:
         names = set(re.findall(r"\[\s*\d+\]\s+(\w+)", name_part))
         assert names == set(rk_named), (names, set(rk_named))
+
+
+def test_lying_section_rawsize_import_oob(tmp_path):
+    """2026-12-19 真实样本校准钉测试（dataset-packed-pe MEW 形态手工复刻——真实样本不进分发集）：
+    壳压缩后节表 rawsize 声明远超实际文件，import 目录 RVA 换算落文件末尾/之外——
+    修复前 while 循环 data[off:off+20]=b"" ≠ 20 零字节 → 越界 unpack 抛异常拖垮
+    entropy/map 全链（rc=3）；修复后边界检查 → imports=[] 安全降级。"""
+    import struct
+    import make_packer_samples as mk
+    p = tmp_path / "lying_rawsize.exe"
+    mk.build([".text"], str(p))
+    buf = bytearray(open(p, "rb").read())
+    struct.pack_into("<I", buf, 0x148 + 16, 0x100000)      # 节表 rawsize 撒谎（实际 0x800）
+    struct.pack_into("<II", buf, 0xC8 + 8, 0x2000, 0x14)   # DataDirs[1] rva=0x2000 → raw 0x1400 越界
+    p2 = tmp_path / "lying_rawsize_patched.exe"
+    open(p2, "wb").write(bytes(buf))
+    r = parse(str(p2))                                       # 修复前此处 struct.error
+    assert r["imports"] == []                                 # 安全降级：空导入而非崩溃
+    assert r["sections"][0][3] == 0x100000                   # 声明如实保留（不篡改解析值）
+
+
+def test_cstr_none_and_no_nul_safety():
+    """2026-12-19 MEW 校准：cstr(None)/越界/无 NUL 结尾三形态均不抛异常（R70 不可读→声明）。"""
+    from binowl.pe import cstr
+    assert cstr(b"abc\x00def", None) == ""            # rva 无文件背衬
+    assert cstr(b"abc\x00def", 100) == ""             # 越界
+    assert cstr(b"abc", 1) == "bc"                    # 无 NUL 结尾→到文件末尾

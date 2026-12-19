@@ -154,10 +154,16 @@ def test_cli_map_renders_and_to_offset(capsys):
     assert "binowl map: ELF memory map" in out
     assert "zero-fill [0x4060, 0x4068)" in out and "pages [0x3000, 0x5000)" in out
     # 期望段号从 phdrs 推导而非硬编码（首版硬编码 #2 实为 #3：R31 期望提取纪律）
+    # 2026-12-19 口径变更：段号 = LOAD 序号（与列表行同号；Mirai ARM 实测 phdr 下标与序号相差 1，
+    # 入口落点/to-offset/列表三处同物异号）——期望 = 该 LOAD 之前的 PT_LOAD 计数
     r = elf.parse(os.path.join(FIX, "dyn_ls"))
-    exp = next(i for i, p in enumerate(r["phdrs"]) if p[0] == 1 and p[3] <= 0x10b0 < p[3] + p[4])
+    idx = next(i for i, p in enumerate(r["phdrs"]) if p[0] == 1 and p[3] <= 0x10b0 < p[3] + p[4])
+    exp = sum(1 for p in r["phdrs"][:idx] if p[0] == 1)
     assert "to-offset: va 0x10b0 -> file 0x10b0 (LOAD #%d)" % exp in out
     assert "entry 0x10b0 -> file offset 0x10b0 (LOAD #%d)" % exp in out
+    # 自洽：同号的列表行给出的地址区间必须真的包含该 va
+    va = r["phdrs"][idx][3]
+    assert "LOAD #%d " % exp in out and "vaddr [0x%x, " % va in out
     assert "to-offset: va 0x100000 -> <no file backing>" in out
     assert bmap.main([os.path.join(FIX, "minipe.exe"), "--to-offset", "0x1000",
                       "--to-offset", "0x40", "--to-offset", "0x1200"]) == 0

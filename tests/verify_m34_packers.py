@@ -46,16 +46,24 @@ neg = ["minipe.exe", "minidll.dll", "minipe_fakerich.exe", "minipe32.exe",
        "packer_plain.exe", "cli-64.exe"]
 bad = [n for n in neg if packers.detect_packer_family(d(n))["family"] is not None]
 check("A2 %d 样本 family=None" % len(neg), not bad, str(bad))
+# 2026-12-19 语义修订史（CHANGELOG 有记）：M3.4③ ELF 结构层落地后，ELF 进入判据范围——
+# 未加壳 ELF = not-in-known-list（真做了判定：EOF-36 无有效 UPX 头）；A2 本意「不误报」不变。
+# （当日上午曾短暂改为 out-of-scope——那是在 ELF 层尚不存在时的诚实降级。）
 elf = packers.detect_packer_family(open(os.path.join(FX, "dyn_pie"), "rb").read())
-check("A2 ELF 输入 → 无 PE 头 → not-in-known-list 不误报",
-      elf["family"] is None and elf["semantic"] == "not-in-known-list")
+check("A2 ELF 输入 → 已做 ELF 判定 → not-in-known-list 不误报",
+      elf["family"] is None and elf["semantic"] == "not-in-known-list" and elf["format"] == "ELF")
+upx_elf = packers.detect_packer_family(d("fp_upx"))
+check("A2b 自构造 UPX-ELF fp_upx → UPX verified + 五字段",
+      upx_elf["family"] == "UPX" and upx_elf["criteria_tier"] == "verified"
+      and (upx_elf["packheader"]["version"], upx_elf["packheader"]["method"]) == (14, 2))
 
 print("\n== A3 R77 语义（未命中≠未加壳 / 命中带判据实证等级）==")
 r = packers.detect_packer_family(d("minipe.exe"))
 check("A3 incompleteness 非空且含 ≠ 与 未加壳",
       bool(r["incompleteness"]) and "≠" in r["incompleteness"] and "未加壳" in r["incompleteness"])
-check("A3 known_families 六家族全列",
-      r["known_families"] == ["UPX", "VMProtect", "Themida", "Enigma", "ASPack", "MPRESS"])
+check("A3 known_families 十一家族全列（B2：+MEW/+FSG；校准回路第三段：+NSPack/+WinUpack/+PECompact）",
+      r["known_families"] == ["UPX", "VMProtect", "Themida", "Enigma", "ASPack", "MPRESS", "MEW",
+                              "NSPack", "WinUpack", "FSG", "PECompact"])
 hit = packers.detect_packer_family(d("packer_vmp.exe"))
 check("A3 命中四键齐 (family/tier/evidence/semantic)",
       all(k in hit for k in ("family", "criteria_tier", "evidence", "semantic")))
@@ -82,7 +90,8 @@ check("A5 未命中 exit0 + incompleteness 渲染",
       o2.returncode == 0 and "未命中≠未加壳" in o2.stdout)
 o3 = subprocess.run([sys.executable, "-m", "binowl.cli", "packers",
                      os.path.join(FX, "dyn_pie")], capture_output=True, text=True)
-check("A5 ELF → exit2 非 PE", o3.returncode == 2 and "非 PE" in o3.stderr)
+check("A5 ELF → exit0 + ELF 判据渲染（契约变更 2026-12-19：ELF 进入判据范围）",
+      o3.returncode == 0 and "not-in-known-list" in o3.stdout and "未命中≠未加壳" in o3.stdout)
 o4 = subprocess.run([sys.executable, "-m", "binowl.cli", "packers",
                      os.path.join(FX, "__no__")], capture_output=True, text=True)
 check("A5 不存在 → exit2", o4.returncode == 2)

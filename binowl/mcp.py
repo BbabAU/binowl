@@ -12,7 +12,7 @@ import json
 import os
 import sys
 
-from . import elf, pe
+from . import elf, pe, __version__
 from .cli import detect_format
 from .elf import pflags_str
 
@@ -66,7 +66,34 @@ def _fp_field(path):
             "anti_debug_hints": fp["anti_debug_hints"]}
 
 
-def _collect_limitations(fmt, r, fp, with_fingerprint=True):
+def _packer_limitation(data):
+    """ELF 壳判据同步（2026-12-19 M3.4③，审计裁决 ②条件）：info/map 载荷不再只凭
+    「节表空」暗示加壳——命中=结构事实 + c_adler 复算状态；未命中=表仅 UPX 的范围
+    声明（R77）。条目来自既有判据输出，不新增判断逻辑；声明层出错不得拖垮主载荷。"""
+    from .packers import detect_packer_family      # 与 tool_packers 同款延迟导入
+    try:
+        res = detect_packer_family(data)
+    except Exception as e:  # noqa: BLE001
+        return {"code": "packer-check-failed",
+                "detail": "packer criteria raised %s: %s" % (type(e).__name__, e)}
+    if res.get("family"):
+        ac = res.get("adler_check") or {}
+        st = ("MATCH" if ac.get("match") is True else
+              "MISMATCH (block bytes or header were modified)" if ac.get("match") is False
+              else "not evaluated (%s)" % ac.get("note", ""))
+        return {"code": "packer-hit",
+                "detail": "UPX PackHeader at EOF-36 (criteria_tier=%s; header checksum OK; "
+                          "format matches e_machine=%s); c_adler recompute: %s; "
+                          "section-dependent fields degraded; full fields in binowl_packers"
+                          % (res.get("criteria_tier"), res.get("format_matches_machine"), st)}
+    if res.get("format") == "ELF":
+        return {"code": "not-in-known-list",
+                "detail": "no UPX header at EOF-36 (ELF table covers UPX only, header "
+                          "version >= 10); not-in-known-list is not 'not packed'"}
+    return None
+
+
+def _collect_limitations(fmt, r, fp, with_fingerprint=True, pk=None):
     """REA 式「结论带限制声明」协议（2026-11-22 对标吸收）：每个 info/map 载荷
     恒含 limitations 键（空数组合法），条目 {code, detail} 只陈述结论的边界，
     不做预测。全部条目来自既有的诚实降级点，不新增判断逻辑。
@@ -80,6 +107,8 @@ def _collect_limitations(fmt, r, fp, with_fingerprint=True):
         if not r["dynamic"]:
             lim.append({"code": "static-binary",
                         "detail": "no dynamic section; import/needed analysis unavailable"})
+        if pk:
+            lim.append(pk)           # 壳判据结论边界（info/map 同步，见 _packer_limitation）
         if not with_fingerprint:
             return lim
         if fp is None:
@@ -135,7 +164,7 @@ def tool_info(path):
             "interpreter": interp,
             "needed": r["dynamic"]["needed"] if r["dynamic"] else [],
             "fingerprint": fp,
-            "limitations": _collect_limitations("elf", r, fp),
+            "limitations": _collect_limitations("elf", r, fp, pk=_packer_limitation(data)),
         }
     r = pe.parse(path)
     fp = _fp_field(path)
@@ -182,8 +211,8 @@ def tool_map(path, kind="segments"):
         # map 的结论边界 = 结构性条目（指纹类归 info，见 _collect_limitations 签名）
         return {"format": "ELF", "kind": kind, "count": len(entries),
                 "entries": entries,
-                "limitations": _collect_limitations("elf", r, None,
-                                                    with_fingerprint=False)}
+                "limitations": _collect_limitations("elf", r, None, with_fingerprint=False,
+                                                    pk=_packer_limitation(open(p, "rb").read()))}
     # PE：无 ELF 式段表，映射单元即节
     r = pe.parse(p)
     entries = [{"index": i, "name": nm, "rva": "0x%x" % va, "vsize": "0x%x" % vs,
@@ -218,9 +247,11 @@ TOOLS = [
                                              "description": "segments(默认) 或 sections"}},
                      "required": ["path"]}},
     {"name": "binowl_packers",
-     "description": "PE 壳家族判据（节名签名表，verified/documented 双层）。"
-                    "命中=in-known-list；未命中=not-in-known-list（≠未加壳）。"
-                    "载荷含 incompleteness 边界声明。",
+     "description": "壳家族判据：PE 节名签名表（verified/documented 双层）+ "
+                    "ELF UPX PackHeader 结构层（EOF-36，头版本>=10）。"
+                    "命中=in-known-list（带 criteria_tier；ELF 另带 packheader 事实与 "
+                    "declared_not_verified 声明值清单）；未命中=not-in-known-list（≠未加壳）；"
+                    "非 PE·ELF → out-of-scope（未做判定）。载荷含 incompleteness 边界声明。",
      "inputSchema": {"type": "object",
                      "properties": {"path": {"type": "string",
                                              "description": "待分析 PE 文件路径"}},
@@ -251,8 +282,9 @@ TOOLS = [
 
 def tool_packers(path):
     """MCP 工具 binowl_packers：PE 壳家族判据（节名签名表，双层判据
-    verified/documented）。命中=in-known-list；未命中=not-in-known-list
-    （≠ 未加壳，R77）。纯函数，返回可 JSON 序列化 dict。"""
+    verified/documented）+ ELF UPX PackHeader 结构层。命中=in-known-list；
+    未命中=not-in-known-list（≠ 未加壳，R77）；非 PE·ELF → semantic=out-of-scope（未做判定）。
+    纯函数，返回可 JSON 序列化 dict。"""
     p = _require_path({"path": path if not isinstance(path, dict) else path.get("path")})
     data = open(p, "rb").read()
     from .packers import detect_packer_family
@@ -297,6 +329,14 @@ def tool_lang(path):
         "buildinfo/.comment 可被构建配置改写"]}
     if info:
         out.update(info)
+    # PE 非 MSVC 工具链字符串提示（B1，文献层）——与 lang 判定独立，ELF/Go/Rust 文件上为空表
+    from . import packers as _pk
+    _d = open(p, "rb").read()
+    out["toolchain_hints"] = _lang.toolchain_hints(
+        _d, bool(_pk.detect_packer_family(_d).get("family")))
+    if out["toolchain_hints"]:
+        out["incompleteness"].append("toolchain_hints=字符串级文献判据（documented）；已加壳文件的字符串"
+                                     "可能属于壳 stub 而非原程序；未命中≠MSVC——R77")
     return out
 
 
@@ -329,7 +369,7 @@ def handle(msg):
         return _ok(msg_id, {
             "protocolVersion": version,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "binowl", "version": "0.1.0"}})
+            "serverInfo": {"name": "binowl", "version": __version__}})   # 2026-12-19：原写死 0.1.0，与包版本长期不一致
     if method == "ping":
         return _ok(msg_id, {})
     if method == "tools/list":

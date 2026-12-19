@@ -2,9 +2,9 @@
 
 # binowl
 
-**Pure-Python binary triage toolkit** — hand-rolled ELF/PE parsing, checksec,
-packer & compiler fingerprinting and anti-debug hints, with CLI and MCP-stdio
-interfaces.
+**Pure-Python binary triage toolkit** — hand-rolled ELF (32- and 64-bit, little- and
+big-endian) and PE parsing, checksec, packer & compiler fingerprinting and anti-debug
+hints, with CLI and MCP-stdio interfaces.
 
 > Formerly **rekit** — renamed to `binowl` on 2026-11-20 after a name collision
 > on both PyPI and GitHub. Same codebase, same history; see `CHANGELOG.md`.
@@ -16,7 +16,8 @@ Every judgement is explainable and reproducible:
 - **Hand-rolled parsers** — no `pyelftools`, no `pefile`, no third-party
   runtime deps; ELF/PE structures are parsed field-by-field in pure Python.
 - **Cross-checked against the authorities** — every fingerprint criterion is
-  validated against `readelf` / `objdump` / `pefile` output (see
+  validated against `readelf` / `objdump` / `pefile` output, against the UPX source
+  tree and the official `upx` binary, and against real malware samples (see
   [Cross-validation](#cross-validation-against-authoritative-tools)).
 - **Explainable fingerprints** — packer/compiler detection is based on
   net-room observation (section names, doubly-anchored Rich header, block-level
@@ -50,8 +51,9 @@ binowl path/to/some.exe
 
 Prints checksec status (NX / RELRO / PIE / W+X segments), entry point,
 section table and program headers. Use `--format elf|pe` to force a format;
-default is magic-byte auto-detection. Exit codes: `0` success, `2` file-level
-error, `3` parse-level error.
+default is magic-byte auto-detection. 32-bit ELF is fully supported (i386 and ARM,
+both endiannesses) since 0.3.0, calibrated on real 32-bit malware. Exit codes: `0`
+success, `2` file-level error, `3` parse-level error.
 
 ### 2. CLI: packer & compiler fingerprint
 
@@ -125,13 +127,14 @@ unwind), restoring the unbound state so a standard loader can re-resolve the
 imports — the classic post-unpack "unwind IAT" step in miniature. It never
 executes the file.
 
-### 5. CLI: packer family signatures (PE)
+### 5. CLI: packer family criteria (PE section names + ELF UPX header)
 
 ```bash
 binowl packers path/to/target.exe
+binowl packers path/to/packed.elf
 ```
 
-Section-name signature table for six known packer families, with two-tier
+PE: section-name signature table for six known packer families, with two-tier
 evidence labeling — `verified` (UPX; proven against a real packed sample) and
 `documented` (VMProtect / Themida / Enigma / ASPack / MPRESS; literature-level
 section names, no live-family sample verified on this machine yet):
@@ -145,9 +148,27 @@ semantic: in-known-list
 A miss is **never** reported as "clean": the output pins the semantics to
 `not-in-known-list` with a first-class `incompleteness` note — unknown packers,
 renamed sections and post-packing strip all evade a name blacklist, so a
-`family: unknown` verdict can never be read as a safety claim.
+`family: unknown` verdict can never be read as a safety claim. A PE whose header
+cannot be read is reported as `unparseable` — no verdict was made at all.
 
-### 6. CLI: entropy & language-runtime criteria
+ELF: a structural layer reads the **UPX PackHeader at EOF-36** (layout taken from
+the UPX source, cross-checked field-by-field against the official `upx --fileinfo`):
+
+```
+packheader: version 13 | format 12 (UPX_F_LINUX_ELF_i386) | method 2 (M_NRV2B_LE32) | level 9
+adler_check: c_adler 复算 = a4d43bca（4 块） → MATCH
+declared_not_verified: u_len, c_len, u_adler
+```
+
+`c_adler` is recomputed from the packed file alone and reported as MATCH /
+MISMATCH — changing one byte of a compressed block is caught even though the
+structural criteria still pass. Fields whose meaning is not verified are listed
+under `declared_not_verified`, never presented as facts.
+
+### 6. CLI: entropy, language-runtime and container-tail criteria
+
+`binowl tail FILE` reports blobs appended after the declared end of PNG / PE /
+GGUF containers (the criteria stay honest: an unsupported container says so).
 
 ```bash
 binowl entropy samples/packed.exe   # block-median entropy verdict (R45)
@@ -201,7 +222,7 @@ Point any MCP client at it, e.g. for Claude Desktop:
 ```python
 >>> import binowl
 >>> binowl.__version__
-'0.2.0'
+'0.3.0'
 >>> from binowl import elf, pe, fingerprint, map, entropy, lang, html
 ```
 
@@ -253,18 +274,22 @@ limitations field says before you conclude anything."*
 
 ```bash
 pip install pytest
-pytest            # 181 assertions green locally (17 fixtures); on a fresh
-                  # clone: 164 passed + 14 skipped — see provenance note below
+pytest            # 378 tests collected (377 passed + 1 skipped locally). Tests
+                  # that need the real malware samples or the non-shipped
+                  # fixtures skip with an explicit reason — see provenance note
 ```
 
 Most fixtures are **regenerable** (self-constructed samples, no vendored
 binaries):
 
 ```bash
-python3 tests/build_samples.py    # 6 crafted ELF samples + m2_manifest.json
+python3 tests/build_samples.py --build   # 6 crafted ELF samples + the manifest
+                                         # entries it manages (others are kept;
+                                         # --help and no-argument runs do nothing)
 python3 tests/make_minidll.py     # minimal PE32+ DLL with export table
 python3 tests/make_minipe.py      # minimal PE32+ EXE (with .idata)
 python3 tests/make_fakerich.py    # fake-Rich negative sample (anti-trap)
+python3 tests/make_minelf32.py    # 3 minimal ELF32 samples (i386 / ARM / big-endian ARM)
 ```
 
 **Provenance note (redistribution boundary, CHARTER §4):** the ELF anchor sample is
@@ -279,11 +304,13 @@ fresh clone the affected tests **skip automatically** with an explicit reason
 
 ## Cross-validation against authoritative tools
 
-Parser outputs are diffed against `readelf` / `objdump` / `pefile` — the
-verification scripts live in `tests/` and double as usage examples:
+Parser outputs are diffed against `readelf` / `objdump` / `pefile`; packer
+criteria against the UPX source and the official `upx` binary — the verification
+scripts live in `tests/` and double as usage examples:
 
 ```bash
 python3 tests/verify_fingerprint.py    # fp: all fixtures vs readelf/pefile
+python3 tests/verify_m34_packers.py    # packers: PE families + ELF UPX header
 python3 tests/verify_packaging.py      # wheel vs source-tree parity
 ```
 

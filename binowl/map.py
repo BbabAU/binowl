@@ -92,11 +92,16 @@ def render_elf(mv, r):
     """ELF 视图文本：每个 LOAD 的内存区间 / 文件背衬 / 零填充 / 页区间，附 entry 落点。"""
     out = ["== binowl map: ELF memory map (static default layout) =="]
     hit = elf_vaddr_to_offset(r, mv["entry"])
-    out.append("entry 0x%x -> %s" % (mv["entry"], "file offset 0x%x (LOAD #%d)" % hit
-                                     if hit else "<no file backing>"))
-    for e in mv["loads"]:
+    # 段号统一用 LOAD 序号（与下方列表的 "LOAD #n" 同一口径；elf_vaddr_to_offset
+    # 返回的是 phdr 下标——Mirai ARM 实测两者相差 1，同物异号会让用户对不上）
+    if hit:
+        ordinal = sum(1 for p in r["phdrs"][:hit[1]] if p[0] == 1)
+        out.append("entry 0x%x -> file offset 0x%x (LOAD #%d)" % (mv["entry"], hit[0], ordinal))
+    else:
+        out.append("entry 0x%x -> <no file backing>" % mv["entry"])
+    for n, e in enumerate(mv["loads"]):   # n = LOAD 序号（与入口落点同一口径，不用 phdr 下标）
         out.append("LOAD #%-2d %-4s vaddr %s memsz 0x%x" % (
-            e["index"], e["flags"], _rng(e["vaddr"], e["vaddr"] + e["memsz"]), e["memsz"]))
+            n, e["flags"], _rng(e["vaddr"], e["vaddr"] + e["memsz"]), e["memsz"]))
         out.append("            file %s  offset = 0x%x + (va - 0x%x)" % (
             _rng(e["offset"], e["offset"] + e["filesz"]), e["offset"], e["vaddr"]))
         out.append("            zero-fill %s  pages %s" % (
@@ -143,8 +148,13 @@ def main(argv=None):
             print(render_elf(mv, r))
             for a in args.to_offset:
                 hit = elf_vaddr_to_offset(r, int(a, 0))
-                print("to-offset: va %s -> %s" % (
-                    a, "file 0x%x (LOAD #%d)" % hit if hit else "<no file backing> (zero-fill / unmapped)"))
+                if hit:
+                    # 段号口径同 render_elf：LOAD 序号（非 phdr 下标）
+                    ordinal = sum(1 for p in r["phdrs"][:hit[1]] if p[0] == 1)
+                    dst = "file 0x%x (LOAD #%d)" % (hit[0], ordinal)
+                else:
+                    dst = "<no file backing> (zero-fill / unmapped)"
+                print("to-offset: va %s -> %s" % (a, dst))
         else:
             r = pe.parse(args.file)
             mv = pe_memory_map(r)

@@ -76,6 +76,22 @@
       "sha256": "8dc750981407f4140a5653c5b6e8a8df019d81c95296e1fc641b3ef6c63fb1c4"
     },
     {
+      "name": "fp_upx_lzma",
+      "kind": "elf",
+      "built": "2026-12-19",
+      "build_cmd": "upx -f --lzma -o @OUT @FIX/fp_plain",
+      "expect": {
+        "family": "UPX",
+        "packer_version": "5.02",
+        "_source": "upx --fileinfo",
+        "_note": "LZMA 方法（method 14）覆盖；官方 upx 5.0.2 产出，头版本 14",
+        "compiler": null,
+        "stripped": null
+      },
+      "path": "tests/fixtures/fp_upx_lzma",
+      "sha256": "3d7765bc0f8c10a01d7be9b4370aa816920bcdd05b1caa4195ccb0c9f456309b"
+    },
+    {
       "name": "cli64_upx.exe",
       "kind": "pe",
       "build_cmd": "upx -o @OUT @FIX/cli-64.exe",

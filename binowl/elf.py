@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-# binowl.elf — ELF64 手解解析器（纯 struct）
+# binowl.elf — ELF 手解解析器（纯 struct；ELF64 + ELF32，32 位支持 2026-12-19 真实样本校准补齐）
 # 谱系：2026-11-06 mini_elf.py（白银任务）→ 2026-11-07 基线A：新增节区表+节名解析
 #        → 2026-11-07 白银：新增动态段解析（PT_DYNAMIC → DT_NEEDED）
 #        → 2026-11-08 白银：新增符号表解析（SHT_SYMTAB/SHT_DYNSYM → 符号名+地址）
 #        → 2026-11-09 白银：新增重定位解析（SHT_RELA → offset/type/sym_idx/sym_name/addend）
 import struct
+
+from binowl._render import p as _p
 import sys
 
 SH_TYPES = {0: "NULL", 1: "PROGBITS", 2: "SYMTAB", 3: "STRTAB", 4: "RELA",
@@ -39,6 +41,7 @@ DT_TAGS.update({35: "RELRSZ", 36: "RELR", 37: "RELRENT"})
 ET_EXEC, ET_DYN = 2, 3
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
 SHT_SYMTAB, SHT_DYNSYM, SHT_RELA = 2, 11, 4
+SHT_REL = 9  # 无 addend 重定位（SHT_REL；ELF32 i386/ARM 的 .rel.dyn/.rel.plt 即此类型）
 SHT_RELR = 19  # 打包相对重定位节（.relr.dyn）
 ST_BIND = {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}
 ST_TYPE = {0: "NOTYPE", 1: "OBJECT", 2: "FUNC", 3: "SECTION", 4: "FILE"}
@@ -49,6 +52,28 @@ R_TYPES = {0: "R_X86_64_NONE", 1: "R_X86_64_64", 2: "R_X86_64_PC32", 3: "R_X86_6
            11: "R_X86_64_32", 12: "R_X86_64_32S", 16: "R_X86_64_16", 17: "R_X86_64_PC16",
            18: "R_X86_64_8", 32: "R_X86_64_PC64", 37: "R_X86_64_IRELATIVE",
            41: "R_X86_64_GOTPCRELX", 42: "R_X86_64_REX_GOTPCRELX"}
+# ELF32 重定位类型（2026-12-19 ELF32 校准补表；mach= e_machine 值：3=i386 40=ARM）
+R_TYPES_386 = {0: "R_386_NONE", 1: "R_386_32", 2: "R_386_PC32", 3: "R_386_GOT32",
+               4: "R_386_PLT32", 5: "R_386_COPY", 6: "R_386_GLOB_DAT",
+               7: "R_386_JUMP_SLOT", 8: "R_386_RELATIVE", 9: "R_386_GOTOFF",
+               10: "R_386_GOTPC", 20: "R_386_16", 21: "R_386_PC16",
+               22: "R_386_8", 23: "R_386_PC8", 42: "R_386_IRELATIVE"}
+R_TYPES_ARM = {0: "R_ARM_NONE", 1: "R_ARM_PC24", 2: "R_ARM_ABS32", 3: "R_ARM_REL32",
+               5: "R_ARM_ABS32_NOI", 10: "R_ARM_THM_CALL", 17: "R_ARM_REL32_NOI",
+               20: "R_ARM_COPY", 21: "R_ARM_GLOB_DAT", 22: "R_ARM_JUMP_SLOT",
+               23: "R_ARM_RELATIVE", 24: "R_ARM_GOTOFF32", 25: "R_ARM_BASE_PREL",
+               26: "R_ARM_GOT_BREL", 27: "R_ARM_PLT32", 28: "R_ARM_CALL",
+               29: "R_ARM_JUMP24", 30: "R_ARM_THM_JUMP24", 160: "R_ARM_IRELATIVE"}
+R_TYPES_BY_MACH = {62: ("R_X86_64_", R_TYPES), 3: ("R_386_", R_TYPES_386), 40: ("R_ARM_", R_TYPES_ARM)}
+
+
+def rtype_name(machine, rtype):
+    """重定位类型码 → 名称（按 e_machine 查表；未知机器/未知类型返回占位）。"""
+    ent = R_TYPES_BY_MACH.get(machine)
+    if ent is None:
+        return "R_mach%d_%d" % (machine, rtype)
+    prefix, tbl = ent
+    return tbl.get(rtype, prefix + "?%d" % rtype)
 
 
 def pflags_str(f):
@@ -58,10 +83,11 @@ def pflags_str(f):
             + (" E" if f & 1 else "")).strip()
 
 
-def decode_relr_entries(entries):
+def decode_relr_entries(entries, word=8):
     """RELR 打包表 → 展开的重定位地址列表（位图四规则，纯函数）。
 
-    entries = 逐个 Elf64_Relr 字（整数列表，调用方负责按端序解包）。
+    entries = 逐个 Relr 字（整数列表，调用方负责按端序解包）。
+    word = 地址字长（ELF32=4 / ELF64=8；2026-12-19 ELF32 校准补参，位宽=8*word-1）。
     规则（VoidTrace 原文级 + dyn_relr 实测定标 2026-12-02）：
       偶字（bit0=0）= 地址：本条即重定位地址，且 base = addr + 8；
       奇字（bit0=1）= 位图：bit i（1..63）为 1 → 展开地址 base + (i-1)*8；
@@ -70,15 +96,16 @@ def decode_relr_entries(entries):
     展开表全等（bit21→+0xa0 实证 (i-1)*8 约定，非 bit 序号直乘）。"""
     addrs = []
     base = 0
+    nbits = word * 8 - 1  # 位图可用位数（ELF64=63 / ELF32=31）
     for e in entries:
         if e & 1 == 0:
             addrs.append(e)
-            base = e + 8
+            base = e + word
         else:
-            for i in range(1, 64):
+            for i in range(1, nbits + 1):
                 if e & (1 << i):
-                    addrs.append(base + (i - 1) * 8)
-            base += 63 * 8
+                    addrs.append(base + (i - 1) * word)
+            base += nbits * word
     return addrs
 
 
@@ -87,27 +114,41 @@ def parse(path):
     data = open(path, "rb").read()
     assert data[:4] == b"\x7fELF", "not ELF"
     ei_class, ei_data = data[4], data[5]
+    # ELF32/ELF64 分格式（2026-12-19 ELF 恶意样本校准：i386/ARM 真实样本撞出
+    # 「64 位格式套 32 位 ELF」→ e_shoff 错到 2^53 量级崩溃；此前 ELF32 零真实覆盖）
+    is64 = ei_class == 2
     end = "<" if ei_data == 1 else ">"
+    PTR = "Q" if is64 else "I"
     (e_type, e_machine, _ver, e_entry, e_phoff, e_shoff, _flg, _ehsz,
      e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) = \
-        struct.unpack_from(end + "HHIQQQIHHHHHH", data, 16)
+        struct.unpack_from(end + "HHI" + PTR * 3 + "IHHHHHH", data, 16)
+    DYN_SZ, SYM_SZ, RELA_SZ, REL_SZ = (16, 24, 24, 16) if is64 else (8, 16, 12, 8)
 
     phdrs = []
     for i in range(e_phnum):
         off = e_phoff + i * e_phentsize
-        (p_type, p_flags, p_offset, p_vaddr, _pa, p_filesz, p_memsz, _al) = \
-            struct.unpack_from(end + "IIQQQQQQ", data, off)
+        if is64:  # ELF64：type|flags|offset|vaddr|paddr|filesz|memsz|align
+            (p_type, p_flags, p_offset, p_vaddr, _pa, p_filesz, p_memsz, _al) = \
+                struct.unpack_from(end + "II" + PTR * 6, data, off)
+        else:  # Elf32_Phdr：flags 在末尾（字段序 ≠ ELF64——R1 数过）
+            (p_type, p_offset, p_vaddr, _pa, p_filesz, p_memsz, p_flags, _al) = \
+                struct.unpack_from(end + "I" + PTR * 5 + "II", data, off)
         # 2026-11-24 M3.1：元组 5→6 字段，补 p_memsz（内存映射视图需区分文件背衬 filesz 与零填充 memsz）
         phdrs.append((p_type, p_flags, p_offset, p_vaddr, p_filesz, p_memsz))
 
     # ---- 节表 + shstrtab 节名（基线A新增） ----
     # 元组增补 sh_link/sh_entsize（2026-11-08：符号表解析需要 sh_link 定位字符串表节）
     shdrs = []
-    for i in range(e_shnum):
-        off = e_shoff + i * e_shentsize
-        (sh_name, sh_type, _fl, sh_addr, sh_offset, sh_size,
-         sh_link, _info, _align, sh_entsz) = struct.unpack_from(end + "IIQQQQIIQQ", data, off)
-        shdrs.append((sh_name, sh_type, sh_addr, sh_offset, sh_size, sh_link, sh_entsz))
+    if e_shoff and e_shoff + e_shnum * e_shentsize <= len(data):
+        for i in range(e_shnum):
+            off = e_shoff + i * e_shentsize
+            if is64:
+                (sh_name, sh_type, _fl, sh_addr, sh_offset, sh_size,
+                 sh_link, _info, _align, sh_entsz) = struct.unpack_from(end + "II" + PTR * 4 + "IIII", data, off)  # sh_flags 在 ELF64 是 Xword(8B)
+            else:  # Elf32_Shdr：flags 在 type 之后（字段序 ≠ ELF64——数过）
+                (sh_name, sh_type, _fl, sh_addr, sh_offset, sh_size,
+                 sh_link, _info, _align, sh_entsz) = struct.unpack_from(end + "IIIIIIIIII", data, off)
+            shdrs.append((sh_name, sh_type, sh_addr, sh_offset, sh_size, sh_link, sh_entsz))
 
     # shstrtab: 节表第 e_shstrndx 项给出字符串表的文件偏移与大小
     # M2.1（2026-11-16）：UPX 等加壳 ELF 的节表被剥（e_shnum==0），shdrs 为空——
@@ -139,8 +180,8 @@ def parse(path):
         _t, _fl, d_off, d_va, d_fsz, _msz = dyn_ph
         # Elf64_Dyn = { Elf64_Sxword d_tag; union d_val; } 共 16 字节
         entries = []
-        for i in range(d_fsz // 16):
-            tag, val = struct.unpack_from(end + "QQ", data, d_off + i * 16)
+        for i in range(d_fsz // DYN_SZ):
+            tag, val = struct.unpack_from(end + PTR + PTR, data, d_off + i * DYN_SZ)
             if tag == DT_NULL:
                 entries.append((tag, val))
                 break
@@ -170,13 +211,17 @@ def parse(path):
             return None
         str_sh = shdrs[sym_sh[5]]  # sh_link → 配套字符串表节
         strtab = data[str_sh[3]:str_sh[3] + str_sh[4]]
-        entsz = sym_sh[6] or 24
+        entsz = sym_sh[6] or SYM_SZ
         n = sym_sh[4] // entsz
         syms = []
         for i in range(n):
             off = sym_sh[3] + i * entsz
-            (st_name, st_info, _st_other, st_shndx, st_value, st_size) = \
-                struct.unpack_from(end + "IBBHQQ", data, off)
+            if is64:
+                (st_name, st_info, _st_other, st_shndx, st_value, st_size) = \
+                    struct.unpack_from(end + "IBBHQQ", data, off)
+            else:  # Elf32_Sym(16B)：name|value|size|info|other|shndx
+                (st_name, st_value, st_size, st_info, _st_other, st_shndx) = \
+                    struct.unpack_from(end + "IIIBBH", data, off)
             nm = ""
             if st_name:
                 e2 = strtab.index(b"\x00", st_name)
@@ -200,23 +245,31 @@ def parse(path):
     def parse_rela_sections():
         relocs = []
         for i, (_n, t, _a, o, s, lk, es) in enumerate(shdrs):
-            if t != SHT_RELA:
+            if t not in (SHT_RELA, SHT_REL):
                 continue
+            has_add = t == SHT_RELA
             syms = None
             if lk < len(shdrs) and shdrs[lk][1] in (SHT_DYNSYM, SHT_SYMTAB):
                 syms = parse_symtab(shdrs[lk][1])
-            entsz = es or 24
+            entsz = es or (RELA_SZ if has_add else REL_SZ)
             entries = []
             for j in range(s // entsz):
                 off = o + j * entsz
-                r_offset, r_info, r_addend = struct.unpack_from(end + "QQq", data, off)
-                sym_idx = r_info >> 32
-                rtype = r_info & 0xFFFFFFFF
+                if has_add:
+                    r_offset, r_info, r_addend = struct.unpack_from(end + PTR + PTR + ("q" if is64 else "i"), data, off)
+                else:
+                    r_offset, r_info = struct.unpack_from(end + PTR + PTR, data, off)
+                    r_addend = 0
+                # ELF64：高 32 位=符号序号 低 32 位=类型；ELF32：高 24 位=序号 低 8 位=类型
+                if is64:
+                    sym_idx, rtype = r_info >> 32, r_info & 0xFFFFFFFF
+                else:
+                    sym_idx, rtype = r_info >> 8, r_info & 0xFF
                 sym_nm, sym_val = "", 0
                 if sym_idx and syms is not None and sym_idx < len(syms):
                     sym_nm, sym_val = syms[sym_idx][0], syms[sym_idx][1]
                 entries.append((r_offset, r_info, rtype,
-                                R_TYPES.get(rtype, "R_X86_64_?%d" % rtype),
+                                rtype_name(e_machine, rtype),
                                 sym_idx, sym_nm, sym_val, r_addend))
             relocs.append((sections[i][0], o, entries))
         return relocs
@@ -236,10 +289,11 @@ def parse(path):
             sz = d_map.get(DT_RELRSZ_TAG, 0)
             ent = d_map.get(DT_RELRENT_TAG, 8)
             r_off = vaddr_to_off(d_map[DT_RELR_TAG])
-            if r_off is not None and ent == 8:
-                n = sz // 8
-                words = list(struct.unpack_from(end + "%dQ" % n, data, r_off))
-                addrs = decode_relr_entries(words)
+            word = 8 if is64 else 4
+            if r_off is not None and ent == word:
+                n = sz // word
+                words = list(struct.unpack_from(end + "%d%s" % (n, PTR), data, r_off))
+                addrs = decode_relr_entries(words, word)
                 sec_nm = next((sec[0] for sh, sec in zip(shdrs, sections)
                                if sh[1] == SHT_RELR), None)
                 relr = {"offset": r_off, "vaddr": d_map[DT_RELR_TAG], "size": sz,
@@ -306,7 +360,7 @@ def main(argv=None):
     print("%-3s %-24s %-14s %-18s %10s %10s" %
           ("Nr", "Name", "Type", "Address", "Off", "Size"))
     for i, (nm, t, a, o, s) in enumerate(r["sections"]):
-        print("[%2d] %-24s %-14s 0x%016x 0x%08x 0x%08x" % (i, nm, t, a, o, s))
+        print("[%2d] %-24s %-14s 0x%016x 0x%08x 0x%08x" % (i, _p(nm), t, a, o, s))
     d = r["dynamic"]
     if d:
         print("\nDYNAMIC: offset 0x%x vaddr 0x%x filesz 0x%x (%d entries)" %
@@ -325,7 +379,7 @@ def main(argv=None):
             for (nm, val, sz, bd, ty, ndx) in syms:
                 if not nm and key == "symtab":
                     continue  # symtab 噪音多，跳过匿名 SECTION 符号
-                print("%-30s 0x%016x %-6d %-8s %-8s %s" % (nm or "<null>", val, sz, bd, ty, ndx))
+                print("%-30s 0x%016x %-6d %-8s %-8s %s" % (_p(nm) if nm else "<null>", val, sz, bd, ty, ndx))
                 shown += 1
                 if shown >= 12 and key == "symtab":
                     print("  ... (%d total)" % len(syms))
@@ -341,7 +395,7 @@ def main(argv=None):
               ("Offset", "Info", "Type", "Sym.Value Sym. Name + Addend"))
         for (o, info, _tn, tname, si, sn, sv, ad) in ents:
             if sn:
-                print("%016x  %016x %-21s %016x %s + %d" % (o, info, tname, sv, sn, ad))
+                print("%016x  %016x %-21s %016x %s + %d" % (o, info, _p(tname), sv, _p(sn), ad))
             else:
                 print("%016x  %016x %-21s %x" % (o, info, tname, ad))
 

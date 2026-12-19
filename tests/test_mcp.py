@@ -71,6 +71,8 @@ def test_handshake_protocol_echo():
     assert init["protocolVersion"] == "2025-06-18"
     assert "tools" in init["capabilities"]
     assert init["serverInfo"]["name"] == "binowl"
+    # 2026-12-19：握手版本曾写死 "0.1.0"，与包版本长期不一致（包已 0.2.0/0.3.0）
+    assert init["serverInfo"]["version"] == __import__("binowl").__version__
     s.close()
 
 
@@ -215,15 +217,16 @@ def test_limitations_protocol_constant_key():
 
 
 def test_limitations_dyn_ls_stripped_only():
-    """干净动态 PIE：单条 stripped（符号分析受限是真实边界）；无指纹类误报"""
+    """干净动态 PIE：stripped（符号分析受限）+ not-in-known-list（ELF 壳判据范围声明，
+    2026-12-19 同步：表仅 UPX，不在名单≠未加壳）；无指纹类误报"""
     codes = [e["code"] for e in tool_info(DYN_LS)["limitations"]]
-    assert codes == ["stripped"]
+    assert codes == ["not-in-known-list", "stripped"]
 
 
 def test_limitations_fp_upx_packed():
-    """UPX 样本：无节表 + 无动态段双条目——packed 语义边界完整声明"""
+    """UPX 样本：无节表 + 无动态段 + packer-hit（含 c_adler 复算状态）——边界完整声明"""
     codes = [e["code"] for e in tool_info(os.path.join(FIX, "fp_upx"))["limitations"]]
-    assert codes == ["no-section-table", "static-binary"]
+    assert codes == ["no-section-table", "static-binary", "packer-hit"]
 
 
 def test_limitations_antidebug_observations_not_findings():

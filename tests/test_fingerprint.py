@@ -117,6 +117,39 @@ def test_decode_rich_compiler_legacy_and_unknown():
     assert fam2 == "unknown" and comp2 is None
 
 
+def test_rich_vs2012_update3_legacy_not_unknown():
+    """2026-12-19 真实样本钉测试（theZoo CryptoLocker 形态手工复刻——真实样本不进分发集）：
+    VS2012 Update 3 的 build=60610=0xECC2 >0x8000，旧 legacy 门 build<0x8000 误判 unknown；
+    修正后 prodid≤216 即 legacy，compiler 串由 linker 条目锚定本次构建。"""
+    pairs = [(0x84 << 16 | 30729, 1), (0x83 << 16 | 30729, 1),   # VS2008 SP1 系
+             (0x95 << 16 | 30729, 3), (0x01 << 16 | 0, 316),
+             (0x93 << 16 | 30729, 33),
+             (0xD3 << 16 | 60610, 67), (0xC9 << 16 | 60610, 1),   # VS2012 U3 系
+             (0x97 << 16 | 0, 1), (0xCC << 16 | 60610, 1)]        # Linker1100
+    fam, comp, entries = fingerprint.decode_rich_compiler(pairs)
+    assert fam == "msvc_legacy"
+    assert comp == "MSVC(legacy, b60610)"  # linker 条目锚本次构建（VS2012 U3 链接器）
+    roles = [e["role"] for e in entries if e["name"] == "Utc1700_LTCG_CPP"]
+    assert roles == ["compiler"]  # legacy 分支 compiler 角色条目可见（不再被 None 拼接掩盖）
+
+
+def test_rich_vs2017_modern_not_unknown():
+    """2026-12-19 真实样本钉测试（theZoo ElectroRAT 形态手工复刻）：
+    VS2017 时代 build 26213/28427/28612 全 <0x7000，旧 modern 门 build≥0x7000 误伤
+    VS2015/VS2017 全系为 unknown；修正后 prodid∈[0xFD,0x10E] 即 modern。
+    三段 build 并存（CRT 静态库多代并入）——顶层 b 必须锚 linker 条目（本次构建）。"""
+    pairs = [(0x103 << 16 | 26213, 10), (0x105 << 16 | 26213, 140),  # Masm1400/Utc1900_CPP
+             (0x104 << 16 | 26213, 18), (0x105 << 16 | 28427, 37),
+             (0x104 << 16 | 28427, 17), (0x103 << 16 | 28427, 17),
+             (0x101 << 16 | 26213, 5), (0x01 << 16 | 0, 97),
+             (0x109 << 16 | 28612, 2), (0xFF << 16 | 28612, 1),       # Cvtres1400
+             (0x97 << 16 | 0, 1), (0x102 << 16 | 28612, 1)]         # Linker1400
+    fam, comp, entries = fingerprint.decode_rich_compiler(pairs)
+    assert fam == "msvc_modern"
+    assert comp == "MSVC(modern, b28612)"  # 唯一 linker 条目 build=28612（count 最大的 Utc1900_CPP b26213=140 是 CRT 时代，不得上顶层）
+    assert entries[8]["name"] == "Utc1900_LTCG_CPP" and entries[8]["role"] == "compiler"
+
+
 def test_fakerich_trap():
     """伪 Rich 负样本（有 Rich^key 字节无 DanS 锚）不得误报 MSVC"""
     fp = _fp("minipe_fakerich.exe")

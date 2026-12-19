@@ -23,10 +23,13 @@ def _pkg_dir():
 
 
 def _candidate_files(pkg_dir):
-    """MP-2③ 确定性扫描：按文件名排序，跳过内核与 __init__.py。"""
+    """MP-2③ 确定性扫描：按文件名排序，跳过内核、__init__.py 与 `_` 前缀内部模块
+    （协议 v1.3 修订 2026-12-19：`_` 前缀=私有实现细节（Python 惯例），非功能模块——
+    不得提供 CLI/MCP 面、不参与 conformance；首例 _render.py 打印层共享 sanitize）。"""
     out = []
     for f in sorted(os.listdir(pkg_dir)):
-        if f.endswith(".py") and f[:-3] not in KERNEL_MODULES and f[:-3] != "__init__":
+        if (f.endswith(".py") and f[:-3] not in KERNEL_MODULES
+                and f[:-3] != "__init__" and not f.startswith("_")):
             out.append(f[:-3])
     return out
 

@@ -176,6 +176,51 @@ def rust_info(path, data=None):
     return out if hit else None
 
 
+# ---- PE 非 MSVC 工具链提示（2026-12-19 校准回路 B1，文献层）----
+# 字节证据（本机实测 2026-12-19）：两个 theZoo Delphi DLL 各含 Borland×3/Delphi×2（diec 同判
+# 「Borland Delphi 6-7 or 2005」）；一个 MinGW 构建的 gspawn 辅助程序含 "GCC: ("×19 + mingw。
+# 判据=字符串必要非充分（R43/R77）；**已加壳文件的字符串可能属于壳 stub 而非原程序**——
+# 实证：Enigma Virtual Box 加壳件同样含 Borland/Delphi（壳本身是 Delphi 写的）→ 带 packed 标记时降级为
+# 「文件级提示」而不是「原程序工具链」。MSVC 不在此处（Rich 头判据在 fingerprint，强于字符串）。
+TC_DELPHI = (b"Borland", b"Delphi")        # 两者同在才算——Borland C++Builder 只含前者
+TC_MINGW = b"GCC: ("
+
+
+def toolchain_hints(data, packed=None):
+    """PE 工具链字符串提示。→ list[{toolchain, evidence, tier, scope}]；无证据返回 []。
+
+    packed: 调用方已知的壳判据结果（bool/None）。True 时 scope 标注「文件级（可能属壳 stub）」。
+    """
+    if data[:2] != b"MZ":
+        return []
+    out = []
+    scope = "file（文件已加壳：字符串可能属于壳 stub 而非原程序）" if packed else "file（字符串级）"
+    if all(m in data for m in TC_DELPHI):
+        out.append({"toolchain": "Delphi/Borland", "evidence": ["Borland x%d" % data.count(b"Borland"),
+                                                              "Delphi x%d" % data.count(b"Delphi")],
+                    "tier": "documented", "scope": scope})
+    if TC_MINGW in data:
+        vers = sorted({s.split(b"\x00")[0][:80].decode("latin-1")
+                       for s in data.split(TC_MINGW)[1:]} - set())[:2]
+        out.append({"toolchain": "Windows 上的 GCC 系（如 MinGW）", "evidence": ["GCC: ( x%d" % data.count(TC_MINGW)]
+                    + ["%s%s" % ("GCC: (", v) for v in vers], "tier": "documented", "scope": scope})
+    return out
+
+
+def render_hints(hints):
+    """工具链提示的文本渲染（CLI）：每条提示四行 + 末尾 R77 不完备声明；空表返回空串。"""
+    lines = []
+    for h in hints:
+        lines.append("toolchain_hint: %s" % h["toolchain"])
+        lines.append("  evidence   %s" % "; ".join(h["evidence"]))
+        lines.append("  tier       %s" % h["tier"])
+        lines.append("  scope      %s" % h["scope"])
+    if hints:
+        lines.append("  incompleteness: 字符串判据必要非充分、可剥离可伪造（R77）；未命中≠MSVC 也≠"
+                     "无工具链；Visual Basic/.NET/其他编译器无判据——R77")
+    return "\n".join(lines)
+
+
 def analyze(path):
     """语言判定入口：Go 优先（magic 强判据），Rust 次之。返回 (lang, info)。"""
     data = open(path, "rb").read()
@@ -216,6 +261,8 @@ def main(argv=None):
         prog="binowl lang",
         description="语言运行时指纹：Go/Rust 判据层（magic+buildinfo+strip 态）")
     ap.add_argument("file", help="待分析的 ELF/PE 文件")
+    ap.add_argument("--packed", default=None, action="store_true",
+                    help="调用方已知文件已加壳：工具链字符串提示标注「可能属于壳 stub」")
     args = ap.parse_args(argv)
     if not os.path.exists(args.file):
         print("binowl lang: %s: 文件不存在" % args.file, file=sys.stderr)
@@ -227,6 +274,15 @@ def main(argv=None):
             args.file, type(e).__name__, e), file=sys.stderr)
         return 3
     if lang is None:
+        # 非 Go/Rust：给出 PE 工具链字符串提示（B1）。有提示=exit 0（有可报告的结论），
+        # 无提示仍是「未命中」exit 2——契约变更记 CHANGELOG [0.3.0]。
+        # 壳状态由调用方告知（--packed）——lang 不得横向 import packers（MP-4，conformance 首跑即拦）
+        d = open(args.file, "rb").read()
+        hints = toolchain_hints(d, args.packed if args.packed is not None else None)
+        if hints:
+            print("lang: unknown（未见 Go/Rust 判据特征）")
+            print(render_hints(hints))
+            return 0
         print("lang: unknown（未见 Go/Rust 判据特征——非充分判定，见 limitations）")
         return 2
     print(render((lang, info)))

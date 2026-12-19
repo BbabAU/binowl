@@ -52,6 +52,22 @@ def test_enigma_hit():
     assert r["family"] == "Enigma" and r["evidence"] == [".enigma1", ".enigma2"]
 
 
+def test_mpress_dotted_sections_hit(tmp_path):
+    """2026-12-19 真实样本校准钉测试（dataset-packed-pe 真实 MPRESS 节名**带前导点**
+    .MPRESS1/.MPRESS2——12-09 判据表文献态漏点，真实样本 0/2 漏报后修正）。
+    真实样本不进分发集：手工构造同形态节名钉住（make_packer_samples.build 复用）。"""
+    import make_packer_samples as mk
+    p = tmp_path / "mpress.exe"
+    mk.build([".MPRESS1", ".MPRESS2", ".rsrc"], str(p))
+    r = packers.detect_packer_family(p.read_bytes())
+    assert r["family"] == "MPRESS" and r["criteria_tier"] == "documented"
+    # 无点旧写法不得再命中（防回归到文献态笔误）
+    p2 = tmp_path / "mpress_nodot.exe"
+    mk.build(["MPRESS1", "MPRESS2", ".rsrc"], str(p2))
+    r2 = packers.detect_packer_family(p2.read_bytes())
+    assert r2["family"] is None
+
+
 @pytest.mark.skipif(not has_sample("cli64_upx.exe"), reason=SKIP_CLI)
 def test_upx_verified_channel():
     """cli64_upx.exe：UPX 走 verified 层（真实样本实证等级——M2.1 定标遗产）。"""
@@ -61,10 +77,15 @@ def test_upx_verified_channel():
 
 
 def test_signature_table_shape():
-    """判据表形状：6 家族 / known_families 同源 / verified 恰 1 家（UPX）——证据分层永不混写。"""
-    assert len(packers.PACKER_SECTION_SIGS) == 6
+    """判据表形状：节名 9 族 + 入口点 stub 9 条（7 族；UPX、WinUpack 各分两条）/ 节名表 verified 4 家
+    （UPX·MEW·NSPack·WinUpack，真实样本实证）——证据分层永不混写。
+    （B2 2026-12-19 扩表：6→7+1；校准回路第二段：入口点 1→6；第三段：+NSPack·PECompact·WinUpack）"""
+    assert len(packers.PACKER_SECTION_SIGS) == 9
+    assert len(packers.PACKER_EP_SIGS) == 10       # 第三批 R1：+Themida
+    assert len(packers.PACKER_SECTION_STRUCT_SIGS) == 2   # 第三批 R1：节表结构层（Enigma / NSPack）
     tiers = {t for _, _, _, t in packers.PACKER_SECTION_SIGS}
     assert tiers == {"verified", "documented"}
+    assert [f for f, _, _, t in packers.PACKER_SECTION_SIGS if t == "verified"] == ["UPX", "MEW", "NSPack", "WinUpack"]
     assert list(packers.KNOWN_FAMILIES)[0] == "UPX"  # verified 家族表首（确定性序）
 
 
@@ -89,7 +110,8 @@ def test_no_false_positive(name):
 def test_not_in_known_list_semantics():
     """未命中输出：known_families 完整 + incompleteness 非空且含「≠」语义——未命中≠未加壳。"""
     r = packers.detect_packer_family(_data("minipe.exe"))
-    assert r["known_families"] == ["UPX", "VMProtect", "Themida", "Enigma", "ASPack", "MPRESS"]
+    assert r["known_families"] == ["UPX", "VMProtect", "Themida", "Enigma", "ASPack", "MPRESS", "MEW",
+                                   "NSPack", "WinUpack", "FSG", "PECompact"]
     assert r["incompleteness"] and "≠" in r["incompleteness"]
     assert "未加壳" in r["incompleteness"]  # 语义钉死：绝不断言无壳
 
@@ -115,19 +137,28 @@ def test_cli_packers_hit_and_miss():
 
 
 def test_cli_packers_error_paths():
-    """ELF 输入 exit 2（PE 专属降级）；不存在 exit 2；MZ 无 PE 头 exit 3。"""
+    """契约变更（2026-12-19 M3.4③，TASK_elfpackers A6）：ELF 进入判据范围 → 未加壳 ELF
+    exit 0 + not-in-known-list（原 exit 2「非 PE」）；不存在 exit 2；非 PE·ELF exit 2；
+    MZ 无 PE 头 exit 3。"""
     elf = subprocess.run([sys.executable, "-m", "binowl.cli", "packers",
                           _p("dyn_pie")], capture_output=True, text=True)
-    assert elf.returncode == 2 and "非 PE" in elf.stderr
+    assert elf.returncode == 0 and elf.stderr == "", elf.stderr
+    assert "not-in-known-list" in elf.stdout and "ELF" in elf.stdout
+    assert "未命中≠未加壳" in elf.stdout
     miss = subprocess.run([sys.executable, "-m", "binowl.cli", "packers",
                            _p("__no_such__")], capture_output=True, text=True)
     assert miss.returncode == 2 and "不存在" in miss.stderr
+    other = subprocess.run([sys.executable, "-m", "binowl.cli", "packers",
+                            os.path.join(HERE, "src", "dyn_ls.c")], capture_output=True, text=True)
+    assert other.returncode == 2 and "非 PE·ELF" in other.stderr
     bad = os.path.join(HERE, "packer_badpe.exe")
     with open(bad, "wb") as f:
         f.write(b"MZ" + b"\x00" * 62 + b"\x00\x00\x00\x00")  # e_lfanew=0 → 无 PE sig
     try:
         out = subprocess.run([sys.executable, "-m", "binowl.cli", "packers", bad],
                              capture_output=True, text=True)
-        assert out.returncode == 3 and "无合法 PE 头" in out.stderr
+        # 2026-12-19：库函数对坏 PE 不再抛（模糊测试 F1）→ semantic=unparseable 正常渲染到
+        # stdout；退出码仍为解析级 3（R30）
+        assert out.returncode == 3 and "unparseable" in out.stdout and out.stderr == ""
     finally:
         os.unlink(bad)
