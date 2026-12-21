@@ -104,7 +104,8 @@ def test_upx_header_layer_needs_neither_names_nor_entry_bytes():
 
 def test_upx_header_layer_rejects_damaged_header():
     fs = _dev_upx_pes()
-    _need(*fs)
+    if not fs:
+        pytest.skip("UPX 加壳样本不在（非本机环境；cli64_upx.exe 不随仓库分发）——CI #29 抓到的漏修护栏")
     d = bytearray(open(fs[0], "rb").read())
     t = P.upx_pe_packheader(bytes(d))["packheader"]["offset"]
     d[t + 12] ^= 1                                   # 改头部里一个字节 → 校验不再成立
