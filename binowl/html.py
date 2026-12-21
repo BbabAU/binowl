@@ -495,5 +495,6 @@ def main(argv=None):
     out = args.out or (args.file + ".html")
     with open(out, "w", encoding="utf-8") as f:
         f.write(html_str)
-    print("binowl html: 报告已生成 %s（%d bytes，单文件自包含）" % (out, len(html_str)))
+    # 2026-12-20：此前打印的是字符数（含中文时小于磁盘字节数），改为按 UTF-8 字节数，与磁盘一致
+    print("binowl html: 报告已生成 %s（%d bytes，单文件自包含）" % (out, len(html_str.encode("utf-8"))))
     return 0

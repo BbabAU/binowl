@@ -3,7 +3,8 @@
 
 期望表来自 build_samples.py 构造时刻的权威输出锁定（readelf / parse_rich_header），
 本脚本独立调用 binowl.fingerprint 逐样本对拍三元组 + PE 侧 Rich 证据。
-任何 FAIL → exit 1。输出同时存 evidence_fingerprint_verify.log。
+任何 FAIL → exit 1。结果打印到标准输出，不落日志文件（2026-12-20 更正：旧说明称会存
+evidence_fingerprint_verify.log，实际从未实现）。
 """
 import json
 import os
@@ -53,12 +54,16 @@ def main():
         if exp["family"] is None and got["family"] is None:
             upx_neg += 1
     n = len(man["samples"])
+    # 期望计数从清单推导（2026-12-20 体检修复）：此前写死 3/13（2026-11-16 的样本规模），
+    # 样本扩充到 21 个（UPX 4 / 负例 17）后，逐样本全过时脚本仍退出码 1（假失败）。
+    exp_pos = sum(1 for s in man["samples"] if s["expect"]["family"] == "UPX")
+    exp_neg = sum(1 for s in man["samples"] if s["expect"]["family"] is None)
     rows.append("")
-    rows.append("== F2 UPX: 召回 %d/3  负样本无误报 %d/13" % (upx_pos, upx_neg))
+    rows.append("== F2 UPX: 召回 %d/%d  负样本无误报 %d/%d" % (upx_pos, exp_pos, upx_neg, exp_neg))
     rows.append("== F3 总对拍: %d/%d PASS" % (npass, n))
     out = "\n".join(rows)
     print(out)
-    return 0 if npass == n and upx_pos == 3 and upx_neg == 13 else 1
+    return 0 if npass == n and upx_pos == exp_pos and upx_neg == exp_neg else 1
 
 
 if __name__ == "__main__":

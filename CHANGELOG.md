@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **`binowl html` byte count (2026-12-20 health check).** The completion message printed the
+  *character* count as "bytes", which is smaller than the on-disk size whenever the report contains
+  non-ASCII text. It now prints the UTF-8 byte count, equal to the file size on disk
+  (verified: message 14442 = on disk 14442).
 - **Real-sample hardening batch from the 2026-12-19 calibration** — changes
   made by an earlier session on 2026-12-19 (five separate working cuts) and
   logged here afterwards from the code and the tests, not from notes; they
@@ -72,6 +76,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Notes
 
+- **Tests derive their paths instead of hard-coding this machine's (2026-12-20 health check).** Fourteen
+  test/bench files under `tests/` pointed at sample and tool directories through literal absolute
+  home-directory paths; they now resolve them relative to the file. Behaviour is unchanged on the development
+  machine (the same paths resolve; pytest 451 passed / 1 skipped before and after) and on a clean
+  clone the real-sample tests skip exactly as before. In the same pass `tests/verify_fingerprint.py`
+  stopped deriving its expected counts from hard-coded 3 / 13 (the 2026-11-16 fixture size): it
+  exited 1 although every row passed, because the manifest had grown to 21 samples; expectations now
+  come from the manifest (4/4 UPX recalled, 17/17 negatives, 21/21).
 - **Protocol BMP v1.3.** `registry.py` no longer treats `_`-prefixed internal
   modules as candidates; the conformance suite caught `_render` on arrival
   (third self-catch). `PROTOCOL.md` revision table updated.
@@ -103,6 +115,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   workspace.
 
 ### Added
+- **New judgment module `binowl/cryptolib.py` — crypto library fingerprints
+  (2026-12-21, M3.5③ first cut of the two-cut split).** Library-identity layer
+  (11 families; 5 verified against real system libraries on this machine:
+  OpenSSL / libsodium / GnuTLS / libgcrypt / mbedTLS) plus an algorithm-constants
+  layer (8 criteria; verified: ChaCha sigma, Salsa20 "expand 16-byte k", AES
+  S-box, CRC32 table; documented table-form-only: SHA-256 K, MD5 T, SHA-1 init
+  — the five real libraries inline those as immediates, so the table form only
+  matches vendored C implementations; TEA/XXTEA delta is a *weak* 4-byte
+  constant with disclosed false-positive domains — it occurs in libraries
+  with no TEA implementation). Output keeps the blacklist semantics (R77):
+  `not-in-known-list` never claims "no crypto"; verified/documented tiers are
+  never mixed. 18 new tests; module auto-discovered via BMP v1 (zero
+  registration). CLI/MCP integration and fixtures registration are the second
+  cut (next silver day).
 - **Entry-point patterns now carry a discrimination score.** Each pattern
   records how unlikely its fixed bytes are to turn up by chance in ordinary
   programs, in bits, computed on 7.1 MB of unpacked samples. Adjacent fixed
