@@ -117,7 +117,8 @@ def test_cross_validate_with_official_upx(name, base):
 def test_unpacked_elf_no_false_positive(name):
     r = pk.detect_packer_family(_d(name))
     assert r["format"] == "ELF" and r["family"] is None
-    assert r["semantic"] == "not-in-known-list" and r["known_families"] == ["UPX"]
+    # 2026-12-22 起 ELF 的已知家族含入口点层三族（MidgetPack / Pakkero / Ward），未加壳的仍一个都不报
+    assert r["semantic"] == "not-in-known-list" and r["known_families"] == list(pk.ELF_KNOWN_FAMILIES)
     assert "未命中≠未加壳" in r["incompleteness"] and "头版本<10 不解析" in r["incompleteness"]
 
 

@@ -181,6 +181,34 @@ def test_holdout_v4_third_batch_samples_were_sealed_before_the_criteria(monkeypa
         assert not any(n in fn for n in third for fn in s["packer"]["FN"]), ablate
 
 
+def test_holdout_v5_elf_families_were_sealed_before_the_criteria(monkeypatch):
+    """留出集 v5（78 条目 = v4 的 72 + ELF 三族封存件 6）。封存于 2026-12-22T00:43:46，
+    早于 ELF 家族判据的任何改动——MidgetPack / Pakkero / Ward 的 6 个封存件在节名原样与抹除
+    （.shstrtab 清零）两种状态下都必须认出。第二批的 6 个 PE 封存件还没有判据，不计入。"""
+    if not os.path.isdir(os.path.join(bs.SAMP, "2026-12-22_holdout_v5")):
+        pytest.skip("留出集 v5 目录不在（非本机环境）")
+    bench = bs.load_set("holdout_v5_2026-12-22.json")
+    st = {}
+    for s in bench["samples"]:
+        st[s["family"]["status"]] = st.get(s["family"]["status"], 0) + 1
+    assert bench["sealed"] and bench["sealed_at"] <= "2026-12-22T00:43:46"
+    assert len(bench["samples"]) == 78 and st == {"positive": 45, "negative": 28, "unknown": 5}
+    stored = json.load(open(os.path.join(bs.SETDIR, "holdout_v5_elf_expect.json"), encoding="utf-8"))
+    expect = {}
+    for s in bench["samples"]:
+        p = bs.resolve(s["path"])
+        if open(p, "rb").read(4) == b"\x7fELF":
+            assert s["sha256"] in stored
+            expect[p] = stored[s["sha256"]]
+    elf_names = ("ds__midgetpack__", "ds__pakkero__", "ds__ward__")
+    for ablate in (False, True):
+        monkeypatch.setattr(bs, "ABLATE", ablate)
+        s, _ = bs.score(bench, expect)
+        assert s["packer"]["false_alarm_pct"] == 0.0 and not s["packer"]["FP"], ablate
+        assert s["packer"]["TP"] == 39 and len(s["packer"]["FN"]) == 6, ablate     # 6 个 = 第二批封存件
+        assert not any(n in fn for n in elf_names for fn in s["packer"]["FN"]), ablate
+
+
 def test_tampered_sample_is_refused(tmp_path, monkeypatch):
     real = os.path.join(HERE, "fixtures", "dyn_pie")
     d = tmp_path / "s"

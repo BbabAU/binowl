@@ -535,6 +535,69 @@ def _pe_unparseable(reason):
                                "CLI 按解析级退出码 3 处理")}
 
 
+# ---- ELF 家族入口点判据层（ELF 壳家族第一批，2026-12-22；TASK_elf_families_b1.md）----
+# 与 PE 入口点层同理：锚在「入口点虚拟地址经 PT_LOAD 换算出的文件偏移」上，只看固定字节。
+# 样本来自 dataset-packed-elf（标签=目录名，入库口径；三个壳的官方工具都不在本机，无法复核加壳事实）。
+# 每条模式 48 字节全固定（5/2/3/5 个真实开发样本）。判别力不另记比特——PE 代码的字节分布对 ELF 不适用，
+# 门槛以「全部负样本零误报」为准（tests/test_elf_families.py）。
+ELF_PACKER_EP_SIGS = (
+    ("MidgetPack", b"4889e553515256574889efe8030c00005f5e5a595b4831ed504831c0c30f318907895704c341524989ca48c7c0090000", 5),
+    ("Pakkero", b"5052e8c8020000555351524801fe564889fe4889d731db31c94883cdffe85000000001db7402f3c38b1e4883eefc11db", 2),
+    ("Pakkero", b"e91bc6ffffcccccccccccccccccccccc8b7c2408b8e70000000f05c3cccccccc488b442408c70000000000bf00000000", 3),
+    ("Ward", b"f30f1efa31ed4989d15e4889e24883e4f0505449c7c0c05b400048c7c1205b400048c7c7901c400067e892330000f490", 5),
+)
+ELF_KNOWN_FAMILIES = ("UPX", "MidgetPack", "Pakkero", "Ward")
+
+
+def _elf_entry_offset(data):
+    """ELF64：入口点虚拟地址 → 文件偏移（经覆盖该地址的 PT_LOAD 换算）；ELF32 / 换算不出 → None。
+    ELF32 暂不支持（首批数据集只有 amd64；如实不支持，不猜）。"""
+    if len(data) < 64 or data[4] != 2:
+        return None
+    try:
+        entry = struct.unpack_from("<Q", data, 24)[0]
+        phoff = struct.unpack_from("<Q", data, 32)[0]
+        phnum = struct.unpack_from("<H", data, 56)[0]
+        if phoff + phnum * 56 > len(data):
+            return None                        # 程序头表越界（模糊测试会构造这种头）——如实不判
+        for i in range(phnum):
+            typ, flags, off, va, pa, fsz, msz, al = struct.unpack_from("<IIQQQQQQ", data, phoff + i * 56)
+            if typ == 1 and va <= entry < va + msz:
+                return off + (entry - va)
+    except (struct.error, OverflowError):
+        return None
+    return None
+
+
+def _elf_ep_match(stub, pat):
+    """十六进制文本模式（每 2 字符 = 1 字节，「..」= 1 字节通配）对入口点字节的逐位比较。"""
+    raw = pat.decode("ascii")
+    if len(stub) < len(raw) // 2 or len(raw) % 2:
+        return False
+    for i in range(0, len(raw), 2):
+        tok = raw[i:i + 2]
+        if tok == "..":
+            continue
+        if stub[i // 2] != bytes.fromhex(tok)[0]:
+            return False
+    return True
+
+
+def detect_elf_ep_family(data):
+    """ELF 家族入口点层。命中 → {family, criteria_tier, evidence, ep_samples}；否则 None。"""
+    ep = _elf_entry_offset(data)
+    if ep is None:
+        return None
+    stub = data[ep:ep + 64]
+    for family, pat, n in ELF_PACKER_EP_SIGS:
+        if _elf_ep_match(stub, pat):
+            return {"family": family, "criteria_tier": "verified",
+                    "evidence": ["ELF entry pattern @file 0x%x (%s; %d real samples)"
+                                 % (ep, pat.decode("ascii"), n)],
+                    "ep_samples": n}
+    return None
+
+
 def detect_packer_family(data):
     """PE 壳家族节名匹配（纯静态、可证伪）。
 
@@ -549,9 +612,17 @@ def detect_packer_family(data):
     # 早已按格式退出码 2，本闸门让 MCP/库调用两个入口同一诚实度。
     if data[:4] == b"\x7fELF":
         hit = upx_elf_packheader(data)
-        return hit or {"family": None, "semantic": "not-in-known-list", "scope": "ELF",
-                       "format": "ELF", "evidence": [], "known_families": ["UPX"],
-                       "incompleteness": ELF_INCOMPLETENESS}
+        if hit:
+            hit["known_families"] = list(ELF_KNOWN_FAMILIES)
+            return hit
+        ep_hit = detect_elf_ep_family(data)
+        if ep_hit:
+            ep_hit["semantic"] = "in-known-list"
+            ep_hit["known_families"] = list(ELF_KNOWN_FAMILIES)
+            return ep_hit
+        return {"family": None, "semantic": "not-in-known-list", "scope": "ELF",
+                "format": "ELF", "evidence": [], "known_families": list(ELF_KNOWN_FAMILIES),
+                "incompleteness": ELF_INCOMPLETENESS}
     if data[:2] != b"MZ":
         return {"family": None, "semantic": "out-of-scope", "scope": "PE-only",
                 "evidence": [], "known_families": list(KNOWN_FAMILIES),
@@ -610,11 +681,11 @@ def render(res):
         out.append("reason: %s" % res.get("error"))
         out.append("incompleteness: %s" % res["incompleteness"])
         return "\n".join(out) + "\n"
-    if res.get("format") == "ELF" and res["family"]:
-        ph = res["packheader"]
-        out = ["packers: ELF 壳结构判据（EOF-36 UPX PackHeader；表内仅 UPX）"] + out[1:]
+    if res.get("format") == "ELF" and res["family"] and "packheader" in res:
+        out = ["packers: ELF 壳判据（EOF-36 UPX PackHeader + 家族入口点模式）"] + out[1:]
         out.append("family: %s（criteria_tier=%s，判据实证等级）" %
                    (res["family"], res["criteria_tier"]))
+        ph = res["packheader"]
         out.append("packheader: version %d | format %d (%s) | method %d (%s) | level %d | "
                    "filter 0x%02x/0x%02x | n_mru %d" % (
                        ph["version"], ph["format"], ph["format_name"], ph["method"],
@@ -634,6 +705,15 @@ def render(res):
             ac["blocks_found"], "MATCH" if ac["match"] else ("MISMATCH" if ac["match"] is False else ac["note"])))
         out.append("declared_not_verified: %s" % ", ".join(res["declared_not_verified"]))
         out.append("tamper: %s（%s）" % (res["tamper"]["state"], res["tamper"]["basis"]))
+        out.append("semantic: in-known-list")
+        out.append("incompleteness: %s" % res["incompleteness"])
+        return "\n".join(out) + "\n"
+    if res.get("format") == "ELF" and res["family"]:
+        # 家族入口点层命中（ELF 壳家族第一批）：无 PackHeader / 校验值复算，只有入口点证据
+        out = ["packers: ELF 壳判据（EOF-36 UPX PackHeader + 家族入口点模式）"] + out[1:]
+        out.append("family: %s（criteria_tier=%s，判据实证等级）" %
+                   (res["family"], res["criteria_tier"]))
+        out.append("evidence: 入口点字节命中 %s" % ", ".join(res["evidence"]))
         out.append("semantic: in-known-list")
         out.append("incompleteness: %s" % res["incompleteness"])
         return "\n".join(out) + "\n"

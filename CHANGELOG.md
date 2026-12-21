@@ -115,6 +115,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   workspace.
 
 ### Added
+- **ELF packers: MidgetPack, Pakkero, Ward (UPX was the only ELF family).** A new entry-point
+  criteria layer for ELF files translates the entry virtual address to a file offset through the
+  program headers and matches 48-byte patterns there (5 / 2+3 / 5 real samples from the
+  dataset-packed-elf research set; the labels come from the dataset directories — no official
+  tools were available to re-verify the packing facts). ELF32 is honestly unsupported for now
+  (the first dataset is amd64-only). Discrimination bits are not recorded for ELF patterns —
+  the PE byte-frequency model does not transfer, so the gate is a zero-false-alarm face over
+  every negative instead. ELF section-name ablation (zeroing the string table) was added to the
+  scorer, and the three new families survive it. On the sealed hold-out set (78 entries) all six
+  sealed ELF positives are recognised in both states with zero false alarms.
+  `tests/elf_ep_derive.py` derives the patterns; `tests/test_elf_families.py` pins them.
 - **New judgment module `binowl/cryptolib.py` — crypto library fingerprints
   (2026-12-21, M3.5③ first cut of the two-cut split).** Library-identity layer
   (11 families; 5 verified against real system libraries on this machine:

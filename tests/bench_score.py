@@ -48,7 +48,8 @@ FAMILY_ALIASES = {"vmp": "VMProtect", "vmprotect": "VMProtect", "themida": "Them
                   "enigma": "Enigma", "aspack": "ASPack", "mpress": "MPRESS", "upx": "UPX",
                   "mew": "MEW", "fsg": "FSG",
                   "nspack": "NSPack", "pecompact": "PECompact", "winupack": "WinUpack",
-                  "petite": "PEtite", "rlpack": "RLPack", "telock": "TELock"}
+                  "petite": "PEtite", "rlpack": "RLPack", "telock": "TELock",
+                  "midgetpack": "MidgetPack", "pakkero": "Pakkero", "ward": "Ward", "ezuri": "Ezuri"}
 ELF_FIELDS = ("machine", "type", "entry", "needed")
 
 
@@ -146,7 +147,8 @@ def binowl_family(path):
     from binowl import packers
     data = open(path, "rb").read()
     if ABLATE:
-        data = ablate_section_names(data)
+        # ELF 文件用 ELF 侧的节名抹除（清零 .shstrtab 内容），PE 用 PE 侧的（清零节名字段）
+        data = ablate_elf_section_names(data) if data[:4] == b"\x7fELF" else ablate_section_names(data)
     r = packers.detect_packer_family(data)
     return r.get("family"), r.get("criteria_tier")
 
@@ -154,6 +156,30 @@ def binowl_family(path):
 def binowl_compiler(path):
     from binowl import fingerprint
     return fingerprint.fingerprint(path).get("compiler")
+
+
+def ablate_elf_section_names(data):
+    """ELF 侧的节名抹除：把节名字符串表（.shstrtab 指向的那一节）的内容整节清零，节表结构不动。
+    ELF 壳大多不混淆节名（保留原名或整表清零），所以这一步检验的是「判据是否依赖节名字符串」。
+    结构读不出（ELF32 / 截断文件）→ 原样返回，与 PE 版同一兜底。"""
+    import struct
+    try:
+        if data[:4] != b"\x7fELF" or len(data) < 64 or data[4] != 2:
+            return data
+        shoff = struct.unpack_from("<Q", data, 40)[0]
+        shnum = struct.unpack_from("<H", data, 60)[0]
+        shstrndx = struct.unpack_from("<H", data, 62)[0]
+        if not shoff or not shnum or shstrndx >= shnum:
+            return data
+        a = shoff + shstrndx * 64
+        off, size = struct.unpack_from("<QQ", data, a + 24)
+        if not off or not size or off + size > len(data):
+            return data
+        d = bytearray(data)
+        d[off:off + size] = b"\x00" * size
+        return bytes(d)
+    except (struct.error, IndexError):
+        return data
 
 
 def resolve(path):
@@ -316,6 +342,17 @@ def build_dev(out_name="dev_existing.json"):
             samples.append({"path": os.path.relpath(p, ROOT), "sha256": sha256(p),
                             "family": {"status": "positive", "value": head,
                                        "source": "dataset-packed-pe 入库目录族名（推导用开发样本）"},
+                            "compiler": None})
+    # 2026-12-22 ELF 壳家族第一批（TASK_elf_families_b1.md）：MidgetPack / Pakkero / Ward 的推导用
+    # 开发样本，来自 dataset-packed-elf（标签=目录名，入库口径，无官方工具可复核）。
+    ef = os.path.join(SAMP, "2026-12-22_elfdev")
+    if os.path.isdir(ef):
+        for n in sorted(os.listdir(ef)):
+            head = n.split("__")[0]
+            p = os.path.join(ef, n)
+            samples.append({"path": os.path.relpath(p, ROOT), "sha256": sha256(p),
+                            "family": {"status": "positive", "value": FAMILY_ALIASES.get(head.lower(), head),
+                                       "source": "dataset-packed-elf 入库目录族名（推导用开发样本）"},
                             "compiler": None})
     bench = {"name": "dev_existing", "sealed": False, "sealed_at": None,
              "note": "开发集：判据开发过程中反复读过的样本。只用于看趋势，不作泛化证明。",
