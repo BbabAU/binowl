@@ -6,6 +6,7 @@
   PEtite — 节名 .petite（verified，DiE 旁证一致）+ 入口点 43/48 固定（246.9 比特），两条并用。
 封存件在 v4/v5（2026-12-19T20:21:39 封存，早于判据）。本文件只钉自构造形态。
 """
+import glob
 import os
 import struct
 import sys
@@ -83,3 +84,29 @@ def test_pinned_petite_section_name_and_entry_patch():
     ep = _ep(d2)
     d2[ep:ep + len(pat) // 2] = _pat_bytes(pat)
     assert P.detect_packer_family(bytes(d2))["family"] == "PEtite"
+
+
+def test_pe_structure_matches_objdump_on_fixtures():
+    """批次 C：仓库内全部 PE fixtures 的节表与入口点换算，与系统 objdump 的独立解析逐项一致。
+    objdump 不在的环境如实跳过；长节名（/偏移）与非 ASCII 节名按脚本分类跳过（缺口记入候选池）。"""
+    import shutil
+    sys.path.insert(0, os.path.join(HERE, "bench"))
+    import pe_objdump_crosscheck as C
+    if shutil.which("objdump") is None:
+        pytest.skip("objdump 不在（非本机环境）")
+    files = sorted(glob.glob(os.path.join(HERE, "fixtures", "*"))) + sorted(glob.glob(os.path.join(HERE, "*.exe")))
+    match = mismatch = checked = 0
+    for p in files:
+        if not os.path.isfile(p):
+            continue
+        r = C.check_file(p)
+        if r["status"].startswith("skip"):
+            continue
+        checked += 1
+        if r["status"] == "match":
+            match += 1
+        else:
+            mismatch += 1
+            print("不一致 %s：%s" % (r["file"], "; ".join(r["diffs"])[:160]))
+    assert checked >= 8, "可对照的 PE fixture 不足（%d）" % checked
+    assert mismatch == 0
