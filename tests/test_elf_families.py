@@ -19,7 +19,7 @@ import bench_score as bs  # noqa: E402
 
 SAMP = os.path.join(os.path.dirname(os.path.abspath(HERE)), "..", "samples")
 DEV = os.path.join(SAMP, "2026-12-22_elfdev")
-NEW = ("MidgetPack", "Pakkero", "Ward")
+NEW = ("MidgetPack", "Pakkero", "Ward", "Ezuri")
 
 
 def _dev(fam):
@@ -30,14 +30,14 @@ def _dev(fam):
 
 
 def test_table_shape_and_dev_samples_detected_in_both_states():
-    """表形状：4 条模式（MidgetPack 5 / Pakkero 两形态 2+3 / Ward 5），48 字节全固定；
-    15 个开发样本在节名原样与抹除（.shstrtab 清零）两种状态下都判对。"""
-    assert len(P.ELF_PACKER_EP_SIGS) == 4
-    assert [f for f, _, n in P.ELF_PACKER_EP_SIGS] == ["MidgetPack", "Pakkero", "Pakkero", "Ward"]
-    assert [n for _, _, n in P.ELF_PACKER_EP_SIGS] == [5, 2, 3, 5]
+    """表形状：5 条模式（MidgetPack 5 / Pakkero 两形态 2+3 / Ezuri 5 / Ward 5），48 字节全固定；
+    20 个开发样本在节名原样与抹除（.shstrtab 清零）两种状态下都判对。"""
+    assert len(P.ELF_PACKER_EP_SIGS) == 5
+    assert [f for f, _, n in P.ELF_PACKER_EP_SIGS] == ["MidgetPack", "Pakkero", "Pakkero", "Ezuri", "Ward"]
+    assert [n for _, _, n in P.ELF_PACKER_EP_SIGS] == [5, 2, 3, 5, 5]
     for fam, pat, n in P.ELF_PACKER_EP_SIGS:
         assert len(pat) == 96 and b"." not in pat, fam      # 首批全为固定字节，无通配（96 个十六进制字符 = 48 字节）
-    assert P.ELF_KNOWN_FAMILIES == ("UPX", "MidgetPack", "Pakkero", "Ward")
+    assert P.ELF_KNOWN_FAMILIES == ("UPX", "MidgetPack", "Pakkero", "Ward", "Ezuri")
     counts = {}
     for fam in NEW:
         for p in _dev(fam):
@@ -47,7 +47,7 @@ def test_table_shape_and_dev_samples_detected_in_both_states():
             assert r1["family"] == fam and r1["ep_samples"] >= 2, os.path.basename(p)
             assert r2["family"] == fam, os.path.basename(p) + "（抹除节名后）"
             counts[fam] = counts.get(fam, 0) + 1
-    assert counts == {"MidgetPack": 5, "Pakkero": 5, "Ward": 5}
+    assert counts == {"MidgetPack": 5, "Pakkero": 5, "Ward": 5, "Ezuri": 5}
 
 
 def test_no_new_family_on_repo_elves():

@@ -115,6 +115,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   workspace.
 
 ### Added
+- **ELF packers: Ezuri (fifth ELF family).** Same entry-point layer as the first ELF batch: the
+  loader stub sits at a constant address (0x55570) and its first 48 bytes are identical across
+  five samples. The stub shares 46 of 48 bytes with Pakkero's second form (common loader lineage,
+  noted in the table) but the two families are told apart by the pattern face. Sealed hold-out v6
+  (80 entries): both sealed Ezuri positives are recognised with names intact and ablated; zero
+  false alarms.
 - **ELF packers: MidgetPack, Pakkero, Ward (UPX was the only ELF family).** A new entry-point
   criteria layer for ELF files translates the entry virtual address to a file offset through the
   program headers and matches 48-byte patterns there (5 / 2+3 / 5 real samples from the

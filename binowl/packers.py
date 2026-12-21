@@ -544,9 +544,12 @@ ELF_PACKER_EP_SIGS = (
     ("MidgetPack", b"4889e553515256574889efe8030c00005f5e5a595b4831ed504831c0c30f318907895704c341524989ca48c7c0090000", 5),
     ("Pakkero", b"5052e8c8020000555351524801fe564889fe4889d731db31c94883cdffe85000000001db7402f3c38b1e4883eefc11db", 2),
     ("Pakkero", b"e91bc6ffffcccccccccccccccccccccc8b7c2408b8e70000000f05c3cccccccc488b442408c70000000000bf00000000", 3),
+    # Ezuri（第二批 A）：5 个样本入口 VA 恒为 0x55570，48 字节全固定。与 Pakkero 形态 B 仅差 2 个字节
+    # （装载器同源），两族各自仍判得准——误报面测试覆盖。
+    ("Ezuri", b"e92bc6ffffcccccccccccccccccccccc8b7c2408b8e70000000f05c3cccccccc488b442408c70000000000bf00000000", 5),
     ("Ward", b"f30f1efa31ed4989d15e4889e24883e4f0505449c7c0c05b400048c7c1205b400048c7c7901c400067e892330000f490", 5),
 )
-ELF_KNOWN_FAMILIES = ("UPX", "MidgetPack", "Pakkero", "Ward")
+ELF_KNOWN_FAMILIES = ("UPX", "MidgetPack", "Pakkero", "Ward", "Ezuri")
 
 
 def _elf_entry_offset(data):
