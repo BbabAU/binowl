@@ -14,6 +14,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -25,14 +26,16 @@ def objdump_sections_and_entry(data):
 
     注意：objdump 对 PE 显示的 VMA 与入口地址都含映像基址（ImageBase）；换算文件偏移时用
     PE 头里的 ImageBase（binowl 与 objdump 对同一字段，先各自取值再相减——对照目标是
-    「节表/入口的换算」，不是基址本身）。空节名的行会让列左移，按行尾列位解析。"""
-    with open("/tmp/ho/objdump_tmp.bin", "wb") as f:
-        f.write(data)
+    「节表/入口的换算」，不是基址本身）。空节名的行会让列左移，按行尾列位解析。
+    草稿文件用 tempfile（CI #36 教训：写死 /tmp/ho 在别的机器上不存在）。"""
+    fd, path = tempfile.mkstemp(suffix=".bin")
     try:
-        h = subprocess.run(["objdump", "-h", "/tmp/ho/objdump_tmp.bin"], capture_output=True, timeout=60).stdout.decode("utf-8", errors="replace")
-        ftxt = subprocess.run(["objdump", "-f", "/tmp/ho/objdump_tmp.bin"], capture_output=True, timeout=60).stdout.decode("utf-8", errors="replace")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        h = subprocess.run(["objdump", "-h", path], capture_output=True, timeout=60).stdout.decode("utf-8", errors="replace")
+        ftxt = subprocess.run(["objdump", "-f", path], capture_output=True, timeout=60).stdout.decode("utf-8", errors="replace")
     finally:
-        os.remove("/tmp/ho/objdump_tmp.bin")
+        os.remove(path)
     secs = []
     for line in h.splitlines():
         t = line.split()
