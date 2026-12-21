@@ -175,7 +175,7 @@ def test_no_false_positive_with_or_without_section_names():
     Enigma/Themida 抹除后判不出是如实的缺口，不是误报——这里只防「报错族」。"""
     if not os.path.isdir(PP):
         pytest.skip("对照样本目录不在（非本机环境）")
-    skip = {n for v in REAL.values() for n in v}
+    skip = {n for v in REAL.values() for n in v} | {"upx502_pe32.exe"}   # 后者是官方 upx 打包的 fixture，真加壳件不算负样本
     files = (glob.glob(os.path.join(PP, "*")) + glob.glob(os.path.join(SAMP, "2026-12-19_thezoo", "staging", "*"))
              + glob.glob(os.path.join(HERE, "fixtures", "*")) + glob.glob(os.path.join(HERE, "*.exe"))
              + glob.glob(os.path.join(HERE, "*.dll")))
