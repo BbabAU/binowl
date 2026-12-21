@@ -45,8 +45,10 @@ def _need(p):
 
 def test_table_invariants():
     fams = [f for f, _, _ in P.PACKER_EP_SIGS]
-    assert fams == ["FSG", "UPX", "UPX", "MPRESS", "ASPack", "MEW", "PECompact", "WinUpack", "WinUpack", "Themida"]  # UPX/WinUpack 各两条
-    assert set(fams) == {"FSG", "UPX", "MPRESS", "ASPack", "MEW", "PECompact", "WinUpack", "Themida"}
+    assert fams == ["FSG", "UPX", "UPX", "MPRESS", "ASPack", "MEW", "PECompact", "WinUpack", "WinUpack",
+                    "Themida", "RLPack", "TELock", "PEtite"]  # UPX/WinUpack 各两条；2026-12-22 第二批恢复 +3
+    assert set(fams) == {"FSG", "UPX", "MPRESS", "ASPack", "MEW", "PECompact", "WinUpack", "Themida",
+                         "RLPack", "TELock", "PEtite"}
     for fam, pat, n in P.PACKER_EP_SIGS:
         assert n >= 2, fam                                   # 每条模式至少两个真实样本
         assert P._ep_fixed(pat) >= P.EP_MIN_FIXED, fam        # 固定字节不能太少
@@ -193,7 +195,9 @@ def test_no_false_positive_with_or_without_section_names():
             # 抹除节名后仍报族：只允许与抹除前是同一族（第三批 R1 起 Enigma / Themida 靠节表结构 / 入口点仍认得出）
             assert after == before, "%s 抹除节名后报了 %s（抹除前是 %s）" % (os.path.basename(p), after, before)
         if before:
-            assert before in ("Enigma", "Themida", "VMProtect")   # 这里的加壳件只能是原本靠节名认出的那几族
+            # 这里的加壳件：靠节名认出的（Enigma/Themida/VMProtect）+ 第二批恢复的三族（PEtite 节名+入口点、
+            # RLPack/TELock 入口点——抹除后由入口点层继续认出，after == before 已在上面断言）
+            assert before in ("Enigma", "Themida", "VMProtect", "PEtite", "RLPack", "TELock")
     assert checked >= 30      # 实测 37（真实加壳件与 cli64_upx 不算负样本）
 
 

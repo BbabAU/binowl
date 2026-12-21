@@ -61,9 +61,9 @@ print("\n== A3 R77 语义（未命中≠未加壳 / 命中带判据实证等级�
 r = packers.detect_packer_family(d("minipe.exe"))
 check("A3 incompleteness 非空且含 ≠ 与 未加壳",
       bool(r["incompleteness"]) and "≠" in r["incompleteness"] and "未加壳" in r["incompleteness"])
-check("A3 known_families 十一家族全列（B2：+MEW/+FSG；校准回路第三段：+NSPack/+WinUpack/+PECompact）",
+check("A3 known_families 十四家族全列（B2：+MEW/+FSG；第三段：+NSPack/+WinUpack/+PECompact；ELF 批：+MidgetPack/+Pakkero/+Ward/+Ezuri；第二批恢复：+PEtite/+RLPack/+TELock）",
       r["known_families"] == ["UPX", "VMProtect", "Themida", "Enigma", "ASPack", "MPRESS", "MEW",
-                              "NSPack", "WinUpack", "FSG", "PECompact"])
+                              "NSPack", "WinUpack", "PEtite", "FSG", "PECompact", "RLPack", "TELock"])
 hit = packers.detect_packer_family(d("packer_vmp.exe"))
 check("A3 命中四键齐 (family/tier/evidence/semantic)",
       all(k in hit for k in ("family", "criteria_tier", "evidence", "semantic")))

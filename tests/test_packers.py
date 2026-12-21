@@ -80,12 +80,12 @@ def test_signature_table_shape():
     """判据表形状：节名 9 族 + 入口点 stub 9 条（7 族；UPX、WinUpack 各分两条）/ 节名表 verified 4 家
     （UPX·MEW·NSPack·WinUpack，真实样本实证）——证据分层永不混写。
     （B2 2026-12-19 扩表：6→7+1；校准回路第二段：入口点 1→6；第三段：+NSPack·PECompact·WinUpack）"""
-    assert len(packers.PACKER_SECTION_SIGS) == 9
-    assert len(packers.PACKER_EP_SIGS) == 10       # 第三批 R1：+Themida
+    assert len(packers.PACKER_SECTION_SIGS) == 10       # 第二批恢复：+PEtite（.petite，verified）
+    assert len(packers.PACKER_EP_SIGS) == 13            # 第二批恢复：+RLPack / TELock / PEtite
     assert len(packers.PACKER_SECTION_STRUCT_SIGS) == 2   # 第三批 R1：节表结构层（Enigma / NSPack）
     tiers = {t for _, _, _, t in packers.PACKER_SECTION_SIGS}
     assert tiers == {"verified", "documented"}
-    assert [f for f, _, _, t in packers.PACKER_SECTION_SIGS if t == "verified"] == ["UPX", "MEW", "NSPack", "WinUpack"]
+    assert [f for f, _, _, t in packers.PACKER_SECTION_SIGS if t == "verified"] == ["UPX", "MEW", "NSPack", "WinUpack", "PEtite"]
     assert list(packers.KNOWN_FAMILIES)[0] == "UPX"  # verified 家族表首（确定性序）
 
 
@@ -110,8 +110,7 @@ def test_no_false_positive(name):
 def test_not_in_known_list_semantics():
     """未命中输出：known_families 完整 + incompleteness 非空且含「≠」语义——未命中≠未加壳。"""
     r = packers.detect_packer_family(_data("minipe.exe"))
-    assert r["known_families"] == ["UPX", "VMProtect", "Themida", "Enigma", "ASPack", "MPRESS", "MEW",
-                                   "NSPack", "WinUpack", "FSG", "PECompact"]
+    assert r["known_families"] == list(packers.KNOWN_FAMILIES)   # 2026-12-22 起 14 族（+PEtite/RLPack/TELock）
     assert r["incompleteness"] and "≠" in r["incompleteness"]
     assert "未加壳" in r["incompleteness"]  # 语义钉死：绝不断言无壳
 

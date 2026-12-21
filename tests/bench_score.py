@@ -343,6 +343,16 @@ def build_dev(out_name="dev_existing.json"):
                             "family": {"status": "positive", "value": head,
                                        "source": "dataset-packed-pe 入库目录族名（推导用开发样本）"},
                             "compiler": None})
+    # 第二批（PEtite / RLPack / TELock）恢复（PLAN_2026-12-22.md 批次 B）：样本目录并入开发集。
+    nf2 = os.path.join(SAMP, "2026-12-19_newfam_dev2")
+    if os.path.isdir(nf2):
+        for n in sorted(os.listdir(nf2)):
+            head = n.split("__")[0]
+            p = os.path.join(nf2, n)
+            samples.append({"path": os.path.relpath(p, ROOT), "sha256": sha256(p),
+                            "family": {"status": "positive", "value": FAMILY_ALIASES.get(head.lower(), head),
+                                       "source": "dataset-packed-pe 入库目录族名（推导用开发样本）"},
+                            "compiler": None})
     # 2026-12-22 ELF 壳家族第一批（TASK_elf_families_b1.md）：MidgetPack / Pakkero / Ward 的推导用
     # 开发样本，来自 dataset-packed-elf（标签=目录名，入库口径，无官方工具可复核）。
     ef = os.path.join(SAMP, "2026-12-22_elfdev")

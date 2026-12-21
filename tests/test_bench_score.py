@@ -177,8 +177,7 @@ def test_holdout_v4_third_batch_samples_were_sealed_before_the_criteria(monkeypa
         monkeypatch.setattr(bs, "ABLATE", ablate)
         s, _ = bs.score(bench, expect)
         assert s["packer"]["false_alarm_pct"] == 0.0 and not s["packer"]["FP"], ablate
-        assert s["packer"]["TP"] == 33 and len(s["packer"]["FN"]) == 6, ablate      # 6 个 = 第二批封存件
-        assert not any(n in fn for n in third for fn in s["packer"]["FN"]), ablate
+        assert s["packer"]["TP"] == 39 and not s["packer"]["FN"], ablate   # 第二批恢复（PLAN 批次 B）后 6 个也判出
 
 
 def test_holdout_v5_elf_families_were_sealed_before_the_criteria(monkeypatch):
@@ -205,8 +204,7 @@ def test_holdout_v5_elf_families_were_sealed_before_the_criteria(monkeypatch):
         monkeypatch.setattr(bs, "ABLATE", ablate)
         s, _ = bs.score(bench, expect)
         assert s["packer"]["false_alarm_pct"] == 0.0 and not s["packer"]["FP"], ablate
-        assert s["packer"]["TP"] == 39 and len(s["packer"]["FN"]) == 6, ablate     # 6 个 = 第二批封存件
-        assert not any(n in fn for n in elf_names for fn in s["packer"]["FN"]), ablate
+        assert s["packer"]["TP"] == 45 and not s["packer"]["FN"], ablate   # 45 = 39 + 6（第二批恢复后全判出）
 
 
 def test_tampered_sample_is_refused(tmp_path, monkeypatch):
