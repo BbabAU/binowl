@@ -304,6 +304,20 @@
       },
       "path": "tests/fixtures/rust_stripped.elf",
       "sha256": "ebb8b2b8f98372d6db6c3049557594259712a16a592e489d0c322005a086456a"
+    },
+    {
+      "name": "crypto_sig.blob",
+      "kind": "blob",
+      "build_cmd": "python3 tests/make_crypto_blob.py",
+      "expect": {
+        "family": null,
+        "packer_version": null,
+        "compiler": null,
+        "stripped": null,
+        "_source": "M3.5③ 判据常量合成正例（自构造零第三方版权，2026-12-23）：wolfSSL 串 + ChaCha sigma + AES S-box 前16B + TEA delta(weak) + CRC32 反射表前16B；前 0x40 零垫底（0x3C 处非 PE、无 Rich 可解码）"
+      },
+      "path": "tests/fixtures/crypto_sig.blob",
+      "sha256": "1a5a4b242ddfacac5b1258de3dcaa2b754d417c61dbb72913c98268265a23973"
     }
   ]
 }

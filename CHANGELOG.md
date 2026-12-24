@@ -3,10 +3,42 @@
 All notable changes to binowl are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - unreleased (planned push: 2026-12-25)
+## [0.3.0] - 2026-12-25
 
 ### Fixed
 
+- **UPX-packed PE files now get a tamper state (2026-12-24, queue batch D).** Every PE
+  result used to say `unknown` because the PE checksum was not recomputed. The
+  recompute is implemented from the UPX 5.0.2 source, not from an ELF analogy:
+  `c_adler` is the adler32 of the compressed output (`src/packer.cpp`, end of the
+  compress step), and in a PE file the compressed stream starts at the UPX1
+  section's raw data (`src/pefile.cpp`, `pack0`: `[ident + header] + packed_data +
+  unpacker …`; PE has one stream and no per-block headers). `intact` when it
+  recomputes, `modified` when it does not, `unknown` only when the claimed stream
+  fits in no section. Two real samples (one packed by the official 5.0.2) recompute;
+  one flipped byte in the stream is flagged. Two older defects surfaced in the same
+  cut and were fixed: the tamper state only existed when the header layer was the
+  layer that matched, so an ordinary UPX file with intact section names carried none
+  (every PE layer now attaches the header facts), and the CLI's evidence label
+  inferred the matching layer from the presence of a `packheader` key, which then
+  mislabelled a section-name hit (each layer now states its own name). The HTML
+  report shows the tamper state and labels `u_file_size` for PE as a declared
+  value. The layout where the ident + header bytes spill into the section
+  (`ic > 0`) is implemented from the source rule but has not been seen in a real
+  sample. Sealed hold-out v6, names intact and ablated: 47/47 recalled, 0/28 false
+  alarms, unchanged. Tests: `test_tamper_state.py`.
+- **`cryptolib`: the SHA-256 K criterion never matched a little-endian table
+  (2026-12-24).** The little-endian form of the first four K constants had two bytes
+  copied wrongly when the criterion was written on 2026-12-21, so it could not match
+  anything on x86; the little-endian *form* existed all along, which is why the miss
+  was twice blamed on the wrong cause (inlined immediates, then "big-endian only").
+  Corrected from the standard constants; five real libraries (libcrypto, libsodium,
+  GnuTLS, libgcrypt, mbedTLS) now match and the tier moved from `documented` to
+  `verified`. The synthetic positive in the test had been copied from the criterion
+  string, so it was wrong in the same way and stayed green; positives are now
+  generated from the standard constants and a test asserts that the criterion
+  strings equal the generated values. On the CREBench binaries the covered recall
+  went from 83% to 100% at `-O0` and from 17% to 33% at `-O3`.
 - **`binowl html` byte count (2026-12-20 health check).** The completion message printed the
   *character* count as "bytes", which is smaller than the on-disk size whenever the report contains
   non-ASCII text. It now prints the UTF-8 byte count, equal to the file size on disk
@@ -115,6 +147,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   workspace.
 
 ### Added
+- **North star page (2026-12-24).** A one-page statement of who the tool is for,
+  what problem it solves, the three mechanisms behind it (evidence layer, ruler,
+  loop) and what is out of scope; a short English section at the top of the README
+  links to the full Chinese page (`NORTH_STAR.md`).
+- **ELF packer entry patterns now carry a discrimination figure (2026-12-24, queue
+  batch E).** Each of the five ELF entry-point patterns is recorded with its
+  discrimination in bits — the chance that its fixed bytes turn up by accident in
+  a corpus of unpacked ELF binaries on this machine, taken as −log2. It is the same
+  estimator as for the PE patterns, applied to ELF's own corpus (the PE byte
+  distribution was rightly never used here). They range from 164.9 to 302.7 bits;
+  the two lowest contain a run of `0xCC` padding, where adjacent equal bytes are
+  common. A floor of 100 bits is recorded for anything entering the table later
+  (only upward). Admission itself is unchanged: zero false alarms on the negative
+  samples. Corpus: 67 files, 8.7 MB, digest recorded; on a machine whose corpus
+  differs, the reproducibility check is skipped with that reason while the
+  recorded-figure check still runs. Script: `tests/elf_ep_bits.py --table`.
 - **ELF packers: Ezuri (fifth ELF family).** Same entry-point layer as the first ELF batch: the
   loader stub sits at a constant address (0x55570) and its first 48 bytes are identical across
   five samples. The stub shares 46 of 48 bytes with Pakkero's second form (common loader lineage,
@@ -167,8 +215,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   to 28/28; false alarms stayed at 0/28 and results with names intact did not
   change. UPX results now carry a `tamper` field: `intact` when the stored
   checksum recomputes, `modified` when it does not, `unknown` when it cannot
-  be recomputed (UPX 5.x ELF files; every PE file, because the PE checksum is
-  not recomputed yet). DiE did not flag a sample with one changed byte as
+  be recomputed (UPX 5.x ELF files; PE files stayed in this state until
+  2026-12-24, see Fixed above). DiE did not flag a sample with one changed byte as
   modified; binowl did. A cross-version check with three official UPX
   releases (3.96, 4.2.4, 5.0.2) on four benign inputs recognised all 12
   packed files with names intact and erased; only UPX was available in

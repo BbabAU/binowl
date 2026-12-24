@@ -9,6 +9,30 @@ hints, with CLI and MCP-stdio interfaces.
 > Formerly **rekit** — renamed to `binowl` on 2026-11-20 after a name collision
 > on both PyPI and GitHub. Same codebase, same history; see `CHANGELOG.md`.
 
+## North star
+
+**For coding agents and the people who run them** — in any "look at a binary"
+situation (malware triage, supply-chain checks, scoping before a reverse-engineering
+session), binowl is the static-identification layer that **shows its evidence and
+says "unknown" out loud**.
+
+- **Evidence layer** — every hit carries its evidence, its tier
+  (`verified` / `documented`) and a first-class `incompleteness` statement; a miss
+  is `not-in-known-list`, never "clean".
+- **Ruler (benchmark)** — sealed hold-out sets, a scorer and a calibration loop
+  that keeps the criteria honest. First external anchor: on CREBench's 432
+  binaries, the byte-constant criteria hit 83% of the *covered* algorithms at
+  `-O0`, 17% at `-O3`, 0% under constant-XOR obfuscation.
+- **Loop** — the daily learning line is the first agent measured by that ruler;
+  real samples come from a malware-sample factory.
+
+**Not in scope**: chasing signature counts (Detect-It-Easy's job), offensive
+automation, dynamic analysis, or treating a hit as proof of origin (constants
+can be hand-crafted).
+
+Full page (Chinese; signed off by the maintainer on 2026-12-24):
+[NORTH_STAR.md](NORTH_STAR.md).
+
 ## Why binowl?
 
 Every judgement is explainable and reproducible:
@@ -200,10 +224,11 @@ binowl mcp
 ```
 
 Speaks JSON-RPC over stdio (echoes MCP protocol version `2025-06-18`),
-exposing **six tools**: `binowl_info` (one-shot triage), `binowl_map`
+exposing **seven tools**: `binowl_info` (one-shot triage), `binowl_map`
 (segment/section map), `binowl_packers` (packer family criteria),
 `binowl_tail` (container tail blobs), `binowl_entropy` (block-median
-entropy), `binowl_lang` (language runtime criteria). Every payload carries a
+entropy), `binowl_lang` (language runtime criteria), `binowl_cryptolib`
+(crypto-library constant fingerprints). Every payload carries a
 **`limitations` / `incompleteness`** field — a structured list of what the
 result does *not* claim, so agents reason about confidence, not just parse
 output.
@@ -242,11 +267,12 @@ Nr  Name                     Type           Address                   Off       
 
 ## Use with AI agents (MCP)
 
-binowl ships an MCP stdio server exposing **six tools**: `binowl_info`
+binowl ships an MCP stdio server exposing **seven tools**: `binowl_info`
 (triage summary), `binowl_map` (segment/section views), `binowl_packers`
 (packer family criteria), `binowl_tail` (container tail blobs),
-`binowl_entropy` (block-median entropy verdict) and `binowl_lang`
-(Go/Rust runtime criteria). Every tool payload carries a
+`binowl_entropy` (block-median entropy verdict), `binowl_lang`
+(Go/Rust runtime criteria) and `binowl_cryptolib` (crypto-library
+constant fingerprints). Every tool payload carries a
 **`limitations`** field — a structured list of what the result does *not* claim
 (stripped binaries, packed samples, byte-level-only observations), so agents
 can reason about confidence, not just parse output.
@@ -274,7 +300,7 @@ limitations field says before you conclude anything."*
 
 ```bash
 pip install pytest
-pytest            # 378 tests collected (377 passed + 1 skipped locally). Tests
+pytest            # 493 tests collected (492 passed + 1 skipped locally). Tests
                   # that need the real malware samples or the non-shipped
                   # fixtures skip with an explicit reason — see provenance note
 ```

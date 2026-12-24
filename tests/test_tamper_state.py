@@ -4,7 +4,8 @@
   R3.1 官方工具加壳、未改动的样本不得标「已修改」；改动主块 1 字节的样本必须标出。
   R3.2 与 DiE 的「UPX [modified]」口径对照但不照搬（对照结果记在任务卡里，不进代码）。
 结果是一个 tamper 字段：intact（复算相符）/ modified（复算不符）/ unknown（本文件上无法复算）。
-PE 这一侧如实写 unknown：PE 的校验值复算尚未实现。
+PE 这一侧自 2026-12-24（队列批次 D，upx 5.0.2 源码定标，TASK_upx_pe_adler.md）起同样复算；
+「节起点先跟一段再接压缩流」的形态只按源码规则实现，没有真实样本实证。
 """
 import os
 import sys
@@ -50,8 +51,8 @@ def test_unrecomputable_header_version_says_unknown_not_intact():
     assert r["family"] == "UPX" and r["tamper"]["state"] == "unknown"
 
 
-def test_pe_says_unknown_and_explains_why():
-    """PE 侧没有实现校验值复算 → unknown，并写明原因。抹掉节名、清零入口点字节，逼它走头部结构这一层。"""
+def test_pe_untouched_is_intact_even_with_names_erased():
+    """PE 侧抹掉节名、清零入口点字节，逼它走头部结构这一层：校验值复算照常给出 intact（队列批次 D）。"""
     p = os.path.join(FIX, "cli64_upx.exe")
     _need(p)
     d = bytearray(bs.ablate_section_names(open(p, "rb").read()))
@@ -59,9 +60,49 @@ def test_pe_says_unknown_and_explains_why():
     d[ep:ep + 96] = b"\x00" * 96
     r = P.detect_packer_family(bytes(d))
     assert r["family"] == "UPX" and r["packheader"]["format"] == 36
-    assert r["tamper"]["state"] == "unknown" and "未实现" in r["tamper"]["basis"]
+    assert r["tamper"]["state"] == "intact" and r["adler_check"]["match"] is True
     txt = P.render(r)
-    assert "tamper: unknown" in txt and "evidence: 头部结构命中" in txt
+    assert "tamper: intact" in txt and "evidence: 头部结构命中" in txt
+
+
+def test_pe_official_packings_are_intact_and_stream_starts_at_section_data():
+    """两个真实 PE 样本（cli64_upx.exe 头版本 13 带 ctok 过滤器；upx502_pe32.exe 官方 5.0.2 打包）：
+    未改动 → intact，且压缩流起点 = 节数据区起点（pefile.cpp pack0 的节布局）。"""
+    for name in ("cli64_upx.exe", "upx502_pe32.exe"):
+        p = os.path.join(FIX, name)
+        _need(p)
+        d = open(p, "rb").read()
+        r = P.detect_packer_family(d)
+        assert r["family"] == "UPX" and r["tamper"]["state"] == "intact", name
+        ac = r["adler_check"]
+        assert ac["match"] is True and ac["form"].startswith("节数据区起点"), name
+        assert ac["stream_offset"] == [x for x in P._pe_section_rows(d) if x[2] >= 64][0][3], name
+
+
+def test_pe_one_changed_byte_in_stream_is_modified():
+    """压缩流内翻 1 字节（头部不动）→ modified；结构判据仍命中。两个样本各验一次。"""
+    for name in ("cli64_upx.exe", "upx502_pe32.exe"):
+        p = os.path.join(FIX, name)
+        _need(p)
+        d = bytearray(open(p, "rb").read())
+        s = P.detect_packer_family(bytes(d))["adler_check"]["stream_offset"]
+        d[s + 7] ^= 0xFF
+        r2 = P.detect_packer_family(bytes(d))
+        assert r2["family"] == "UPX" and r2["tamper"]["state"] == "modified", name
+        assert r2["adler_check"]["match"] is False and "tamper: modified" in P.render(r2), name
+
+
+def test_pe_stream_that_fits_nowhere_says_unknown():
+    """声称的压缩流放不进任何节数据区 → 无法复算 → unknown，不冒充 intact / modified。"""
+    p = os.path.join(FIX, "cli64_upx.exe")
+    _need(p)
+    d = bytearray(open(p, "rb").read())
+    t = P.upx_pe_packheader(bytes(d))["packheader"]["offset"]
+    d[t + 20:t + 24] = (len(d) - 700).to_bytes(4, "little")     # c_len 大于任何节数据区
+    d[t + 31] = sum(d[t + 4:t + 31]) % 251                      # 重算头部校验和，头部自身仍自洽
+    r = P.detect_packer_family(bytes(d))
+    assert r["family"] == "UPX" and r["tamper"]["state"] == "unknown", r
+    assert r["adler_check"]["match"] is None
 
 
 def test_cli_evidence_names_the_layer_that_matched():

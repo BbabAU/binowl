@@ -335,6 +335,47 @@ def detect_section_struct_family(data):
 UPX_PE_FORMATS = {9: "UPX_F_W32PE_I386", 36: "UPX_F_W64PE_AMD64", 43: "UPX_F_W64PE_ARM64"}
 
 
+def upx_pe_adler_check(data, c_len, c_adler):
+    """PE 的 c_adler 复算（队列批次 D，2026-12-24；upx 5.0.2 源码定标，TASK_upx_pe_adler.md）。
+
+    公式（src/packer.cpp:251，压缩收尾处）：
+        ph.c_adler = upx_adler32(压缩输出, ph.c_len, ph.c_adler) —— 对压缩流累计算 adler32，
+        初值（src/packer.cpp:494）= upx_adler32(nullptr, 0) = 1。PE 把整个文件压成**一条流**，
+    没有 ELF 那种逐块的 b_info 头——所以 ELF 的块链解析在 PE 上一无所获。
+    布局（src/pefile.cpp 的 pack0，2465–2467 行注释）：
+        section 1（UPX1）= [ident + header] + packed_data + unpacker + tls + loadconf
+        —— 压缩数据排在壳代码**之前**。标识串与头部副本塞得进 PE 头部区时（identsplit ==
+        identsize），节数据区起点就是压缩流：两个真实样本实测起点 = 节数据区起点
+        （0x400 / 0x200），复算相符且全文唯一命中。塞不下时节起点先跟 ic 字节再接压缩流
+        （pefile.cpp:2475–2484），此时节内自带一份 PackHeader、压缩流紧随其后——
+        **这一形态只按源码规则实现，没有真实样本实证（如实）**。
+    返回 {stream_offset, form, recomputed, match}：match = True 相符 / False 不符 / None 无法定位。
+    intact 仅表示「复算相符」，不等于证明未被改过（压缩流连同头里的 c_adler 一起改，这里看不出来）。
+    """
+    res = {"stream_offset": None, "form": None, "recomputed": None, "match": None}
+    if not c_len:
+        return res
+    cands = []
+    for (_vs, _va, rs, ro, _at) in (_pe_section_rows(data) or []):
+        if rs and ro + c_len <= ro + rs:
+            cands.append((ro, "节数据区起点（ident+头部副本全在 PE 头部区）"))
+        if rs:
+            j = data.find(b"UPX!", ro, ro + min(rs, 64))
+            if j != -1 and j + 32 + c_len <= ro + rs:
+                cands.append((j + 32, "节内 PackHeader 副本之后（ident+头部副本未全塞进 PE 头部区）"))
+    first = None
+    for s, form in cands:
+        got = zlib.adler32(data[s:s + c_len]) & 0xFFFFFFFF
+        if first is None:
+            first = (s, form, got)
+        if got == c_adler:
+            res.update(stream_offset=s, form=form, recomputed=got, match=True)
+            return res
+    if first:                       # 按规则定位到了流，但校验不符
+        res.update(stream_offset=first[0], form=first[1], recomputed=first[2], match=False)
+    return res
+
+
 def upx_pe_packheader(data):
     """PE 头部区末尾的 UPX PackHeader。命中 → 判定字典（含 packheader 细节）；否则 None（不抛）。
 
@@ -360,15 +401,29 @@ def upx_pe_packheader(data):
         version, fmt, method, level = data[t + 4], data[t + 5], data[t + 6], data[t + 7]
         if version < UPX_HDR_MIN_VER or fmt not in UPX_PE_FORMATS or data[t + 31] != sum(data[t + 4:t + 31]) % 251:
             continue
+        # 头部字段：小端通用分支（src/packhead.cpp:151–152 写入 / :220–221 读回，format < 128）
+        u_adler, c_adler, u_len, c_len, u_file_size = struct.unpack_from("<5I", data, t + 8)
+        adl = upx_pe_adler_check(data, c_len, c_adler)
         return {"family": "UPX", "criteria_tier": "verified",
                 "evidence": ["UPX PackHeader @0x%x (version %d, format %s, method %s, checksum OK)"
                              % (t, version, UPX_PE_FORMATS[fmt], UPX_METHODS.get(method, method))],
                 "packheader": {"offset": t, "version": version, "format": fmt, "format_name": UPX_PE_FORMATS[fmt],
-                               "method": method, "level": level},
-                # PE 的篡改态：如实写 unknown——头部校验和只保证头部自身完整，压缩数据是否被改没有校验
-                # （PE 的 c_adler 复算需要按 upx 源码定标 PE 的块布局，尚未做）
-                "tamper": {"state": "unknown",
-                           "basis": "PE 的 c_adler 复算未实现；头部校验和只保证头部自身完整，不能说明压缩数据未被改动"}}
+                               "method": method, "method_name": UPX_METHODS.get(method, method), "level": level,
+                               "u_adler": u_adler, "c_adler": c_adler, "u_len": u_len, "c_len": c_len,
+                               "u_file_size": u_file_size,
+                               # PE 的 u_file_size 语义未独立验证（ELF 的验证过）——消费端分列显示，不沿用 ELF 的说法
+                               "size_semantics": "声明值，语义未独立验证"},
+                "adler_check": adl,
+                # 篡改态（队列批次 D，2026-12-24；upx 5.0.2 源码定标）：只用头里已有的 c_adler 复算，不新增判据。
+                #   intact   = 压缩流按源码布局定位到、复算与头相符（不等于「证明未被改过」）
+                #   modified = 定位到了流、复算不符（压缩数据被改过或损坏）
+                #   unknown  = 头里声称的压缩流放不进任何节数据区，无法复算（不冒充前两者）
+                "tamper": {"state": {True: "intact", False: "modified"}.get(adl["match"], "unknown"),
+                           "basis": ("c_adler 复算（仅凭打包文件；压缩流 = 节数据区起点起的 c_len 字节——upx 5.0.2 "
+                                     "pefile.cpp pack0 的节布局、packer.cpp 压缩收尾的 c_adler 定义；"
+                                     "intact=复算相符，modified=不符，unknown=无法复算）"
+                                     if adl["match"] is not None else
+                                     "头里声称的压缩流放不进任何节数据区，无法复算——不等于未被改过")}}
     return None
 
 
@@ -551,8 +606,22 @@ def _pe_unparseable(reason):
 # ---- ELF 家族入口点判据层（ELF 壳家族第一批，2026-12-22；TASK_elf_families_b1.md）----
 # 与 PE 入口点层同理：锚在「入口点虚拟地址经 PT_LOAD 换算出的文件偏移」上，只看固定字节。
 # 样本来自 dataset-packed-elf（标签=目录名，入库口径；三个壳的官方工具都不在本机，无法复核加壳事实）。
-# 每条模式 48 字节全固定（5/2/3/5 个真实开发样本）。判别力不另记比特——PE 代码的字节分布对 ELF 不适用，
-# 门槛以「全部负样本零误报」为准（tests/test_elf_families.py）。
+# 每条模式 48 字节全固定（5/2/3/5 个真实开发样本）。入表门槛仍是「全部负样本零误报」
+# （tests/test_elf_families.py）；判别力比特是它的量化旁证，见下（执行队列批次 E，2026-12-24，
+# TASK_elf_ep_bits.md）——此前写「PE 代码的字节分布对 ELF 不适用」，那是对的：所以这里用 ELF 自己的语料。
+ELF_EP_BITS_MIN = 100   # 入表下限：现行最小 164.9 之下留约 65 比特余量（语料漂移动不了几十比特）；
+                        # 2^-100 的碰巧匹配对任何现实语料都可忽略。只许上调。
+ELF_EP_CORPUS = {"files": 67, "bytes": 8729720, "sha256_12": "e5b76e2a6046"}
+ELF_EP_BITS = {         # 判别力（-log2 比特）= 固定字节在未加壳 ELF 语料里碰巧全部对上的概率；
+                        # 方法与 PE 同源（tests/ep_pattern_derive.py discrimination_bits：相邻固定字节用
+                        # 二元条件概率，其余用单字节分布）。语料 = 仓库 ELF fixtures + 系统未加壳 ELF64，
+                        # 规则与重算见 tests/elf_ep_bits.py（不读留出集）；记录值只在同一语料上可复现。
+    b"4889e553515256574889efe8030c00005f5e5a595b4831ed504831c0c30f318907895704c341524989ca48c7c0090000": 297.2,   # MidgetPack
+    b"5052e8c8020000555351524801fe564889fe4889d731db31c94883cdffe85000000001db7402f3c38b1e4883eefc11db": 302.7,   # Pakkero
+    b"e91bc6ffffcccccccccccccccccccccc8b7c2408b8e70000000f05c3cccccccc488b442408c70000000000bf00000000": 164.9,   # Pakkero
+    b"e92bc6ffffcccccccccccccccccccccc8b7c2408b8e70000000f05c3cccccccc488b442408c70000000000bf00000000": 165.2,   # Ezuri
+    b"f30f1efa31ed4989d15e4889e24883e4f0505449c7c0c05b400048c7c1205b400048c7c7901c400067e892330000f490": 299.7,   # Ward
+}
 ELF_PACKER_EP_SIGS = (
     ("MidgetPack", b"4889e553515256574889efe8030c00005f5e5a595b4831ed504831c0c30f318907895704c341524989ca48c7c0090000", 5),
     ("Pakkero", b"5052e8c8020000555351524801fe564889fe4889d731db31c94883cdffe85000000001db7402f3c38b1e4883eefc11db", 2),
@@ -614,6 +683,21 @@ def detect_elf_ep_family(data):
     return None
 
 
+def _pe_attach_upx_header(res, data):
+    """PE 任一层判出 UPX 后，头部结构能解析就附上头部字段与篡改态（队列批次 D，2026-12-24）。
+
+    此前篡改态只在「头部结构层自己命中」时才有——节名没被抹的普通 UPX 文件走节名层先返回，
+    一项结论都不带；同一文件不应因为「哪一层先认出」而少一项结论。不新增判据：
+    头部解析不出来（WinUpack 这类改过的 UPX、头部被抹）就原样返回。
+    """
+    if res.get("family") == "UPX" and "tamper" not in res:
+        ph = upx_pe_packheader(data)
+        if ph:
+            for k in ("packheader", "adler_check", "tamper"):
+                res[k] = ph[k]
+    return res
+
+
 def detect_packer_family(data):
     """PE 壳家族节名匹配（纯静态、可证伪）。
 
@@ -663,23 +747,24 @@ def detect_packer_family(data):
             if len(hit) >= need:
                 # known_families：HTML/MCP 消费端读该键——命中态原缺失致 HTML 对任何
                 # 壳命中样本 KeyError 崩（12-16 潜伏 bug，2026-12-19 加壳 ELF 校准抓出）
-                return {"family": family, "criteria_tier": tier,
-                        "evidence": hit, "semantic": "in-known-list",
-                        "known_families": list(KNOWN_FAMILIES)}
+                return _pe_attach_upx_header(
+                    {"family": family, "criteria_tier": tier,
+                     "evidence": hit, "semantic": "in-known-list", "hit_layer": "节名命中",
+                     "known_families": list(KNOWN_FAMILIES)}, data)
     # 节表结构层：不看节名、不看入口点字节（Enigma / NSPack 的入口点靠不住）
     st = detect_section_struct_family(data)
     if st:
-        st.update(semantic="in-known-list", known_families=list(KNOWN_FAMILIES))
-        return st
+        st.update(semantic="in-known-list", known_families=list(KNOWN_FAMILIES), hit_layer="节表结构命中")
+        return _pe_attach_upx_header(st, data)
     # 入口点 stub 字节层：节名层未命中才查——stub 字节是节名被改名/抹除时的兜底
     ep_hit = detect_ep_family(data)
     if ep_hit:
-        ep_hit.update(semantic="in-known-list", known_families=list(KNOWN_FAMILIES))
-        return ep_hit
+        ep_hit.update(semantic="in-known-list", known_families=list(KNOWN_FAMILIES), hit_layer="入口点字节命中")
+        return _pe_attach_upx_header(ep_hit, data)
     # UPX 头部结构层：放在最后——WinUpack 是改过的 UPX，先让它的节名/入口点判据说话
     ph = upx_pe_packheader(data)
     if ph:
-        ph.update(semantic="in-known-list", known_families=list(KNOWN_FAMILIES))
+        ph.update(semantic="in-known-list", known_families=list(KNOWN_FAMILIES), hit_layer="头部结构命中")
         return ph
     return {"family": None, "semantic": "not-in-known-list",
             "scope": "PE-only",
@@ -737,8 +822,11 @@ def render(res):
         out.append("family: %s（criteria_tier=%s，判据实证等级）" %
                    (res["family"], res["criteria_tier"]))
         # 证据属于哪一层就写哪一层——此前一律写「节名命中」，入口点 / 节表结构 / 头部结构的命中也被这么标（第三批 R3 顺手改正）
-        layer = ("入口点字节命中" if "ep_samples" in res else "节表结构命中" if "struct_samples" in res
-                 else "头部结构命中" if "packheader" in res else "节名命中")
+        # 命中层由各判据函数显式写出（队列批次 D，2026-12-24：附带头部字段后不能再靠 packheader 键推断——
+        # 节名层命中的 UPX 曾被误标成「头部结构命中」）；ELF 路径没有该键，沿用键推断
+        layer = res.get("hit_layer") or (
+            "入口点字节命中" if "ep_samples" in res else "节表结构命中" if "struct_samples" in res
+            else "头部结构命中" if "packheader" in res else "节名命中")
         out.append("evidence: %s %s" % (layer, ", ".join(res["evidence"])))
         if res.get("tamper"):
             out.append("tamper: %s（%s）" % (res["tamper"]["state"], res["tamper"]["basis"]))

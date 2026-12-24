@@ -23,7 +23,12 @@ def main():
     man = json.load(open(MANIFEST))
     rows, npass = [], 0
     upx_pos = upx_neg = 0
-    for s in man["samples"]:
+    # 域过滤（M3.5③ 2026-12-23）：fingerprint 域=ELF/PE 样本（kind 以 elf 开头或 == pe）；
+    # manifest 内常量合成样本（crypto_sig.blob 等，kind=blob）不在指纹判据域——
+    # 它们的域内验收在 verify_m35_cryptolib.py。计数分母同步收窄。
+    fp_domain = [s for s in man["samples"]
+                 if s["kind"].startswith("elf") or s["kind"] == "pe"]
+    for s in fp_domain:
         p = os.path.join(ROOT, s["path"])
         exp = s["expect"]
         try:
@@ -53,11 +58,11 @@ def main():
             upx_pos += 1
         if exp["family"] is None and got["family"] is None:
             upx_neg += 1
-    n = len(man["samples"])
+    n = len(fp_domain)
     # 期望计数从清单推导（2026-12-20 体检修复）：此前写死 3/13（2026-11-16 的样本规模），
     # 样本扩充到 21 个（UPX 4 / 负例 17）后，逐样本全过时脚本仍退出码 1（假失败）。
-    exp_pos = sum(1 for s in man["samples"] if s["expect"]["family"] == "UPX")
-    exp_neg = sum(1 for s in man["samples"] if s["expect"]["family"] is None)
+    exp_pos = sum(1 for s in fp_domain if s["expect"]["family"] == "UPX")
+    exp_neg = sum(1 for s in fp_domain if s["expect"]["family"] is None)
     rows.append("")
     rows.append("== F2 UPX: 召回 %d/%d  负样本无误报 %d/%d" % (upx_pos, exp_pos, upx_neg, exp_neg))
     rows.append("== F3 总对拍: %d/%d PASS" % (npass, n))

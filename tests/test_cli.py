@@ -73,8 +73,9 @@ def test_all_ten_fixtures_auto_pass():
     elf_pe = 0
     for f in fixtures:
         rc = cli(f"{FIX}/{f}").returncode
-        if f.endswith((".png", ".gguf")):
-            assert rc == 2, f  # 容器样本不在主 CLI ELF/PE 解析域（tail 子命令域）
+        if f.endswith((".png", ".gguf", ".blob")):
+            assert rc == 2, f  # 容器/常量样本不在主 CLI ELF/PE 解析域：tail 域=png/gguf、
+            # cryptolib 域=blob 判据常量正例（M3.5③ 2026-12-23，子命令域先例第二例）
         else:
             elf_pe += 1
             assert rc == 0, f

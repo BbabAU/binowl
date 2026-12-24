@@ -28,10 +28,17 @@ def _fp(name):
     return fingerprint.fingerprint(os.path.join(FIX, name))
 
 
-# ---- 参数化：16 样本三元组全量对拍（F2+F3 固化） ----
+# ---- 参数化：样本三元组全量对拍（F2+F3 固化） ----
 # 分发边界：不可再生产物（bin_ls/cli-64/cli64_upx）本地全测，公开克隆环境自动剔除
-@pytest.mark.parametrize("s", [m for m in MAN["samples"] if has_sample(m["name"])],
-                         ids=[s["name"] for s in MAN["samples"] if has_sample(s["name"])])
+# 域过滤（M3.5③ 2026-12-23）：fingerprint 域=ELF/PE 样本（kind 以 elf 开头或 == pe）；
+# manifest 内容器/常量样本（crypto_sig.blob 等）不在指纹判据域，不做三元组对拍——
+# 它们的域内对拍在 test_cryptolib.py（判据与 fixture 一致性）。
+@pytest.mark.parametrize("s", [m for m in MAN["samples"]
+                               if has_sample(m["name"])
+                               and (m["kind"].startswith("elf") or m["kind"] == "pe")],
+                         ids=[s["name"] for s in MAN["samples"]
+                              if has_sample(s["name"])
+                              and (s["kind"].startswith("elf") or s["kind"] == "pe")])
 def test_manifest_triplet(s):
     got = _fp(s["name"])
     exp = s["expect"]

@@ -328,12 +328,16 @@ def render_report(path):
     # （12-16 潜伏 bug，2026-12-19 加壳 ELF 校准抓出；返回形状已同步补全）
     pk_body += _kv("已知家族表", ", ".join(pk_res.get("known_families", [])) or "(n/a)")
     _ph = pk_res.get("packheader")
-    if _ph:   # ELF UPX PackHeader 事实（2026-12-19 M3.4③）：已验证语义与声明值分列，不混写
+    if _ph:   # UPX PackHeader 事实（ELF 2026-12-19 M3.4③；PE 队列批次 D 2026-12-24）：已验证语义与声明值分列，不混写
         pk_body += _kv("头版本 / 格式", "%d / %d (%s)" % (_ph["version"], _ph["format"], _ph["format_name"]))
         pk_body += _kv("压缩方法 / 级别", "%s / %d" % (_ph["method_name"], _ph["level"]))
-        pk_body += _kv("原始大小 u_file_size", "%d（已独立验证语义）" % _ph["u_file_size"])
+        pk_body += _kv("原始大小 u_file_size", "%d（%s）" % (_ph["u_file_size"], _ph.get("size_semantics", "已独立验证语义")))
         pk_body += _kv("u_len / c_len", "%d / %d（声明值，语义未独立验证）" % (_ph["u_len"], _ph["c_len"]))
         pk_body += _kv("壳自身版本", pk_res.get("stub_version") or "(n/a)")
+    if pk_res.get("tamper"):   # UPX 篡改态（ELF 2026-12-19；PE 队列批次 D 2026-12-24）
+        pk_body += _kv("UPX 篡改态", {"intact": "intact（校验值复算相符；不等于证明未被改过）",
+                                    "modified": "modified（校验值复算不符：压缩数据被改过或损坏）"}.get(
+                                        pk_res["tamper"]["state"], "unknown（本文件上无法复算，不等于未被改过）"))
 
     if tl_res is None:
         tl_body = '<div class="lim-item">%s</div>' % _esc(

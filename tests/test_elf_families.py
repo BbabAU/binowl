@@ -92,3 +92,22 @@ def test_elf32_is_honestly_unsupported():
     assert P._elf_entry_offset(raw) is None
     r = P.detect_packer_family(raw)
     assert r["family"] is None and r["semantic"] == "not-in-known-list"
+
+
+def test_elf_ep_bits_recorded_above_floor_and_reproducible_on_same_corpus():
+    """判别力比特（执行队列批次 E，TASK_elf_ep_bits.md）：每条 ELF 模式都有记录值且不低于下限；
+    本机语料与记录时摘要一致就重算比对（相差 ≤ 3 比特），不一致——别的机器、或系统更新让语料漂移——
+    如实跳过重算，只验记录值。不装过。"""
+    pats = {pat for _f, pat, _n in P.ELF_PACKER_EP_SIGS}
+    assert set(P.ELF_EP_BITS) == pats and len(pats) == 5
+    assert P.ELF_EP_BITS_MIN == 100                      # 只许上调；改它必须连 CHANGELOG 一起
+    for pat in pats:
+        assert P.ELF_EP_BITS[pat] >= P.ELF_EP_BITS_MIN
+    import elf_ep_bits as E
+    corpus, _used, _dropped = E.elf_corpus()
+    if not corpus or E.corpus_digest(corpus) != P.ELF_EP_CORPUS["sha256_12"]:
+        pytest.skip("本机语料与记录时不一致（非记录机或系统更新）——只验记录值")
+    assert _used == P.ELF_EP_CORPUS["files"] and len(corpus) == P.ELF_EP_CORPUS["bytes"]
+    for fam, pat, n in P.ELF_PACKER_EP_SIGS:
+        got = E.D.discrimination_bits(pat, corpus)
+        assert abs(got - P.ELF_EP_BITS[pat]) <= 3, (fam, got, P.ELF_EP_BITS[pat])

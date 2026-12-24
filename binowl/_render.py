@@ -8,6 +8,14 @@ R84「渲染层强制转义」的 CLI stdout 面镜像：节名/导入名/导出
 纪律：**数据层保真不动**（pe.parse/elf.parse 返回原始解码串供 map/json/mcp 消费），
 只在本打印层转义——与 html.py 的 html.escape(quote=True) 对称设计。
 """
+import re
+
+_SAFE = re.compile(r"[\x20-\x7e]*")   # 必须全串匹配：不能写 "^…$"——$ 会放过末尾换行，让它不转义
+
+
 def p(s):
     """可打印 ASCII 保留，其余 → \\xNN 转义（含 NUL/DEL/高位/控制序列）。"""
+    s = str(s)
+    if _SAFE.fullmatch(s):       # 等价加速（2026-12-24，TASK_perf_elf_parity.md）：全可打印时原结果就是它本身
+        return s
     return "".join(c if 0x20 <= ord(c) < 0x7f else "\\x%02x" % ord(c) for c in str(s))

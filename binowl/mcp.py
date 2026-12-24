@@ -278,6 +278,16 @@ TOOLS = [
                      "properties": {"path": {"type": "string",
                                              "description": "待分析 ELF/PE 文件路径"}},
                      "required": ["path"]}},
+    {"name": "binowl_cryptolib",
+     "description": "加密库指纹判据（M3.5③）：库身份字符串层（verified/documented"
+                    "双层）+ 算法常量层（strong/weak 分级，弱常量带已知 FP 域披露）。"
+                    "判据域=任意字节容器（PE/ELF/PNG/裸 blob 同权）；"
+                    "not-in-known-list≠无加密（R77）；命中≠来源证明（常量可手造、"
+                    "字符串可被仅引用）。",
+     "inputSchema": {"type": "object",
+                     "properties": {"path": {"type": "string",
+                                             "description": "待分析任意文件路径"}},
+                     "required": ["path"]}},
 ]
 
 def tool_packers(path):
@@ -340,9 +350,21 @@ def tool_lang(path):
     return out
 
 
+def tool_cryptolib(path):
+    """MCP 工具 binowl_cryptolib（M3.5③ 第二刀 2026-12-23）：加密库指纹判据
+    （库身份字符串层 + 算法常量层，verified/documented 双层）。纯函数，返回
+    detect_cryptolibs 原样载荷——R77 语义（not-in-known-list≠无加密）与
+    incompleteness 一等公民；判据域=任意字节容器（与 CLI 同权）。"""
+    p = _require_path({"path": path if not isinstance(path, dict) else path.get("path")})
+    data = open(p, "rb").read()
+    from .cryptolib import detect_cryptolibs
+    return detect_cryptolibs(data)
+
+
 _TOOL_FUNCS = {"binowl_info": tool_info, "binowl_map": tool_map,
                "binowl_packers": tool_packers, "binowl_tail": tool_tail,
-               "binowl_entropy": tool_entropy, "binowl_lang": tool_lang}
+               "binowl_entropy": tool_entropy, "binowl_lang": tool_lang,
+               "binowl_cryptolib": tool_cryptolib}
 
 
 # ── JSON-RPC 分发 ──────────────────────────────────────────────

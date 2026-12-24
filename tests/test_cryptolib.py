@@ -49,13 +49,14 @@ def test_tables_shape():
     assert len(cryptolib.ALGORITHM_CONST_SIGS) >= 5, "算法层 ≥5 判据"
 
 
-def test_meta_first_knife_no_cli():
-    """两刀拆分制：第一刀 cli_key=None（CLI+verify+fixtures 登记属第二刀）。"""
+def test_meta_cli_registered():
+    """两刀拆分制第二刀（2026-12-23）：cli_key=cryptolib 经 registry 自动分发。"""
     assert cryptolib.MODULE_META["key"] == "cryptolib"
-    assert cryptolib.MODULE_META["cli_key"] is None
+    assert cryptolib.MODULE_META["cli_key"] == "cryptolib"
     entry = registry.discover().get("cryptolib")
     assert entry is not None, "registry 零注册自动发现（BMP v1 MP-2）"
     assert entry["conformance"] == [], "conformance 零违规：%r" % entry["conformance"]
+    assert registry.resolve_subcommand("cryptolib") is not None, "子命令分发可解析"
 
 
 # ---- A2 合成正例 ----
@@ -81,14 +82,18 @@ def test_openssl_version_string():
 
 def test_algorithm_synthetic_table_forms():
     """表型判据合成正例：SHA-256 K / MD5 T / SHA-1 init / TEA delta（含弱级披露）。"""
-    sha256k = bytes.fromhex("982f8a42" "91443771" "cffbc0b5" "a5dbe9b9") + b"\xff" * 8
+    # 合成正例由标准常量程序生成（独立来源，不再抄判据串——第一刀抄错判据串时测试同错，
+    # 判据与测试「同源自证」造成伪绿；2026-12-24 修正判据串后此处暴露并改掉）
+    K256 = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5]      # FIPS 180-4 §4.2.2 前四项
+    sha256k = b"".join(v.to_bytes(4, "little") for v in K256) + b"\xff" * 8   # x86 LE 表型
     md5t_be = bytes.fromhex("d76aa478e8c7b756242070dbc1bdceee") + b"\x00" * 8
     sha1 = bytes.fromhex("0123456789abcdeffedcba9876543210f0e1d2c3") + b"\x11" * 4
     tea = bytes.fromhex("b979379e") + b"\x00" * 12
+    tier_expect = {"SHA-256": "verified", "MD5": "documented", "SHA-1": "documented"}
     for data, name in [(sha256k, "SHA-256"), (md5t_be, "MD5"), (sha1, "SHA-1")]:
         r = cryptolib.detect_cryptolibs(data)
         hit = [a for a in r["algorithms"] if name in a["algorithm"]]
-        assert hit and hit[0]["tier"] == "documented" and hit[0]["confidence"] == "strong"
+        assert hit and hit[0]["tier"] == tier_expect[name] and hit[0]["confidence"] == "strong"
         assert any("constant" in e for e in hit[0]["evidence"]), "%s 表型常量 evidence" % name
     r = cryptolib.detect_cryptolibs(tea)
     hit = [a for a in r["algorithms"] if "TEA" in a["algorithm"]]
@@ -102,6 +107,20 @@ def test_layers_independent():
     r = cryptolib.detect_cryptolibs(blob)
     assert any(l["family"] == "wolfSSL" for l in r["libraries"])
     assert any("ChaCha20" in a["algorithm"] for a in r["algorithms"])
+
+
+def test_criteria_strings_match_generated_values():
+    """判据串必须等于程序生成值（防手抄错）。2026-12-24 翻案：SHA-256 K 的 LE 串第一刀
+    抄错末 2 字节，使该判据在 x86 上形同虚设，而合成正例直接抄判据串、同错同绿。
+    此后表型判据的 LE/BE 形态一律以标准常量程序生成后对拍。"""
+    forms = dict([t for t in cryptolib.ALGORITHM_CONST_SIGS if t[0].startswith("SHA-256")][0][1])
+    K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5]
+    assert forms[b"".join(v.to_bytes(4, "little") for v in K)] == "LE"
+    assert forms[b"".join(v.to_bytes(4, "big") for v in K)] == "BE"
+    forms_md5 = dict([t for t in cryptolib.ALGORITHM_CONST_SIGS if t[0].startswith("MD5")][0][1])
+    T = [0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee]
+    assert forms_md5[b"".join(v.to_bytes(4, "little") for v in T)] == "LE"
+    assert forms_md5[b"".join(v.to_bytes(4, "big") for v in T)] == "BE"
 
 
 # ---- A3 真实样本 verified 矩阵 ----
@@ -196,3 +215,95 @@ def test_arbitrary_bytes_never_raise():
     for c in cases:
         r = cryptolib.detect_cryptolibs(c)
         assert isinstance(r, dict) and "semantic" in r and "incompleteness" in r
+
+
+# ---- 第二刀（2026-12-23）：CLI + MCP + fixtures 登记 ----
+
+CRYPTO_BLOB = os.path.join(FIX, "crypto_sig.blob")
+
+
+def test_cli_exit_codes(tmp_path):
+    """B1：CLI 退出码语义——命中 0 / 未命中 0 / 文件级 2。"""
+    hit = tmp_path / "hit.bin"
+    hit.write_bytes(b"wolfSSL 5.6.0" + b"\x00" * 4 + b"expand 32-byte k")
+    assert cryptolib.main([str(hit)]) == 0, "命中也是判据完成（0）"
+    neg = tmp_path / "neg.bin"
+    neg.write_bytes(bytes(64))
+    assert cryptolib.main([str(neg)]) == 0, "未命中也是判据完成（0）"
+    assert cryptolib.main([str(tmp_path / "nope.bin")]) == 2, "文件级 2"
+
+
+def test_cli_render_layers_and_semantics(tmp_path, capsys):
+    """B1：render 输出含双层条目、semantic 与 incompleteness（R77 恒在）。"""
+    p = tmp_path / "syn.bin"
+    p.write_bytes(b"\x00" + b"OpenSSL 3.5.7" + b"\x00\x00" + b"expand 32-byte k")
+    cryptolib.main([str(p)])
+    out = capsys.readouterr().out
+    assert "library: OpenSSL" in out and "algorithm: ChaCha20" in out
+    assert "semantic: in-known-list" in out and "incompleteness:" in out
+    neg = tmp_path / "neg2.bin"
+    neg.write_bytes(b"plain text, no crypto markers at all" * 2)
+    cryptolib.main([str(neg)])
+    assert "semantic: not-in-known-list" in capsys.readouterr().out
+
+
+def test_cli_any_container_format(tmp_path, capsys):
+    """B1：判据域=任意字节容器——不做 PE/ELF 格式门槛（与 packers 专属域相异，
+    属判据本性差异非疏漏）。"""
+    blob = tmp_path / "fake_mz.bin"
+    blob.write_bytes(b"MZ" + b"\x00" * 62 + b"expand 32-byte k")  # 伪 MZ + 真常量
+    assert cryptolib.main([str(blob)]) == 0
+    assert "semantic: in-known-list" in capsys.readouterr().out
+
+
+def test_mcp_tools_wired():
+    """B2：TOOLS 描述条目 + 分发键两接线在位。"""
+    from binowl import mcp
+    names = [t["name"] for t in mcp.TOOLS]
+    assert "binowl_cryptolib" in names
+    assert "binowl_cryptolib" in mcp._TOOL_FUNCS
+
+
+def test_mcp_call_payload(tmp_path):
+    """B2：tools/call 通道——正例载荷语义完整 + 负基线 R77 语义。"""
+    import json as _json
+    from binowl import mcp
+    p = tmp_path / "hit.bin"
+    p.write_bytes(b"wolfSSL 5.6.0-stable" + b"\x00" + b"expand 32-byte k" + b"\x00")
+    resp = mcp.handle({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                       "params": {"name": "binowl_cryptolib",
+                                  "arguments": {"path": str(p)}}})
+    pl = _json.loads(resp["result"]["content"][0]["text"])
+    assert pl["semantic"] == "in-known-list"
+    assert any(l["family"] == "wolfSSL" and l["tier"] == "documented"
+               for l in pl["libraries"])
+    assert any("ChaCha20" in a["algorithm"] for a in pl["algorithms"])
+    resp2 = mcp.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                        "params": {"name": "binowl_cryptolib",
+                                   "arguments": {"path": BIN_LS}}})
+    pl2 = _json.loads(resp2["result"]["content"][0]["text"])
+    assert pl2["semantic"] == "not-in-known-list"
+    assert pl2["incompleteness"], "R77 不完备性声明经 MCP 通道在位"
+
+
+def test_fixture_crypto_sig_blob():
+    """B4：登记 fixture 与判据一致——多层命中（库串+算法常量+弱分级）。"""
+    if not os.path.exists(CRYPTO_BLOB):
+        pytest.skip("fixture 未生成（tests/make_crypto_blob.py 可再生）")
+    r = cryptolib.detect_cryptolibs(open(CRYPTO_BLOB, "rb").read())
+    assert r["semantic"] == "in-known-list"
+    assert any(l["family"] == "wolfSSL" for l in r["libraries"])
+    assert any("ChaCha20" in a["algorithm"] and a["tier"] == "verified"
+               for a in r["algorithms"])
+    assert any("TEA" in a["algorithm"] and a["confidence"] == "weak"
+               for a in r["algorithms"]), "弱判据恒弱分级披露"
+
+
+def test_fixture_weak_limitation_via_cli(capsys):
+    """B5：fixture 经 CLI 全链路——weak 分级与局限披露外显（不只停在模块层）。"""
+    if not os.path.exists(CRYPTO_BLOB):
+        pytest.skip("fixture 未生成（tests/make_crypto_blob.py 可再生）")
+    assert cryptolib.main([CRYPTO_BLOB]) == 0
+    out = capsys.readouterr().out
+    assert "confidence=weak" in out
+    assert "limitation: weak-criteria" in out

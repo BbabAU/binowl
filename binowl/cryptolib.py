@@ -26,13 +26,13 @@ MODULE_META = {
     "key": "cryptolib",
     "title": "加密库指纹判据库（库身份字符串层 + 算法常量层；verified/documented 双层）",
     "since": "2026-12-21",
-    "cli_key": None,   # 第一刀不接 CLI（两刀拆分制：CLI+verify+fixtures 登记属第二刀）
+    "cli_key": "cryptolib",   # 第二刀接入（2026-12-23）：经 registry 自动分发，零手工短路（TASK_m35 B1）
     "deps": [],
 }
 
 INCOMPLETENESS = ("not-in-known-list ≠ 无加密：判据为静态字节常量层——strip/壳加密/"
                    "常量改写可抹掉全部特征；优化实现将常量内联为立即数时表型判据缺席"
-                   "（本机五库 SHA-256 K/MD5 T 全缺即此形态）；命中≠来源证明（R77 黑名单语义）")
+                   "（本机五库 MD5 T 表型全缺即此形态；SHA-256 K 表型于 2026-12-24 修正判据串后五库实测命中）；命中≠来源证明（R77 黑名单语义）")
 
 # ---- 库身份层（字符串/版本串判据）----
 # 每条：(family, [字节模式], tier, 证据/出处注记)。模式为 bytes 字面串；正则形态
@@ -69,8 +69,8 @@ LIBRARY_VERSION_RES = (
 
 # ---- 算法常量层（固定字节判据；强=≥16B 固定字节，弱=4B 级常量带已知 FP 域）----
 # 每条：(算法名, {模式: 端序/形态注记}, tier, confidence, 出处)
-# 表型限定：SHA-256 K/MD5 T 在优化实现（本机五库全量实测）中内联为立即数、
-# 表型缺席——判据只覆盖 C 表型实现（vendored/教学型代码，恶意内嵌常态）。
+# 表型限定：MD5 T 在优化实现（本机五库实测）中内联为立即数；SHA-256 K 表型五库实测存在（2026-12-24 修正判据串后翻案）、
+# 两者都是表型限定——判据只覆盖以表实现的 C 代码（vendored/教学型常态）；表被内联或改写时缺席。
 ALGORITHM_CONST_SIGS = (
     ("ChaCha20/Salsa20 (sigma)", {b"expand 32-byte k": "ascii 常量"}, "verified", "strong",
      "四库实测：libcrypto/libsodium/libgcrypt/mbedcrypto"),
@@ -80,12 +80,12 @@ ALGORITHM_CONST_SIGS = (
      "verified", "strong", "libcrypto/mbedcrypto 实测"),
     ("CRC32 (反射表前 4 项)", {bytes.fromhex("0000000096300777" "2c610eeeba510999"): "LE uint32 表"},
      "verified", "strong", "libz/libgcrypt 实测"),
-    ("SHA-256 (K 表前 4 项)", {bytes.fromhex("982f8a4291443 771cffbc0b5a5dbe9b9".replace(" ", "")): "LE",
+    ("SHA-256 (K 表前 4 项)", {bytes.fromhex("982f8a4291443771cffbc0b5a5dbb5e9"): "LE",   # 12-24 修正：原串末 2 字节手抄错（写成 a5dbe9b9，正确为 K[3]=e9b5dba5 的小端 a5dbb5e9）——第一刀「优化内联」与 12-23「只匹配大端」两次归因皆错，真因在此；判据串由测试与程序生成值对拍（防再抄错）
                                 bytes.fromhex("428a2f9871374491b5c0fbcfe9b5dba5"): "BE"},
-     "documented", "strong", "表型限定：本机五库优化实现全缺（立即数内联）"),
+     "verified", "strong", "本机五库实测命中 LE 表型（libcrypto/libsodium/libgnutls/libgcrypt/libmbedcrypto——2026-12-24 修正判据串后复测翻案；此前 documented 系判据串手抄错所致的误判）；BE 形态为文献级"),
     ("MD5 (T 表前 4 项)", {bytes.fromhex("78a46ad756b7c7e8db702024eecebd c1".replace(" ", "")): "LE",
                            bytes.fromhex("d76aa478e8c7b756242070dbc1bdceee"): "BE"},
-     "documented", "strong", "表型限定同上"),
+     "documented", "strong", "表型限定：本机五库 MD5 T 表型未命中（2026-12-24 复测仍缺），维持 documented"),
     ("SHA-1 (init 5 值表)", {bytes.fromhex("0123456789abcdeffedcba9876543210f0e1d2c3"): "LE 连续表"},
      "documented", "strong", "五值连续表型罕见（多为分离立即数）"),
     ("TEA/XXTEA (delta 常量)", {bytes.fromhex("b979379e"): "LE 0x9E3779B9"},
@@ -173,3 +173,59 @@ def detect_cryptolibs(data):
                             "已知 FP 域见判据表；命中仅提示需进一步验证")]
                         if any(a["confidence"] == "weak" for a in algorithms) else []),
     }
+
+
+def render(res):
+    """CLI 渲染（第二刀 2026-12-23）：两层各自成段；R77 语义与不完备性声明恒在。"""
+    out = ["cryptolib: 加密库指纹判据（库身份层 %d 族 + 算法常量层 %d 条；"
+           "verified=真实库实证 · documented=文献级）"
+           % (len(KNOWN_LIBRARIES), len(ALGORITHM_CONST_SIGS))]
+    for l in res["libraries"]:
+        out.append("library: %s（tier=%s）" % (l["family"], l["tier"]))
+        for ev in l["evidence"]:
+            out.append("  evidence: %s" % ev)
+    for a in res["algorithms"]:
+        out.append("algorithm: %s（tier=%s，confidence=%s）" % (
+            a["algorithm"], a["tier"], a["confidence"]))
+        for ev in a["evidence"]:
+            out.append("  evidence: %s" % ev)
+    for lim in res["limitations"]:
+        out.append("limitation: %s——%s" % (lim["code"], lim["detail"]))
+    out.append("semantic: %s" % res["semantic"])
+    out.append("incompleteness: %s" % res["incompleteness"])
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None):
+    """`binowl cryptolib <file>`：加密库指纹判据视图（库身份字符串层 + 算法常量层）。
+
+    判据域=任意字节容器——不做 PE/ELF 格式分诊门槛（判据本性是「文件里的字节
+    常量」，PE/ELF/PNG/裸 blob 同权；与 packers 的 PE·ELF 专属结构判据相异，
+    属判据本性差异非疏漏）。退出码：0=判据完成（命中/未命中皆 0）；2=文件级
+    （不存在/不可读）；无解析级退出码——库函数对任意字节不抛（第一刀 A2/F1
+    已测防御边界），R30 三层语义在本模块只用到 0/2 两层。
+    """
+    import argparse
+    import os
+    import sys
+
+    argv = sys.argv[1:] if argv is None else list(argv)
+    ap = argparse.ArgumentParser(
+        prog="binowl cryptolib",
+        description="加密库指纹判据：库身份字符串层（verified/documented 双层）+ "
+                    "算法常量层（strong/weak 分级，弱常量带已知 FP 域披露）；"
+                    "not-in-known-list ≠ 无加密（R77）；判据域=任意字节容器")
+    ap.add_argument("file", help="待分析的任意文件")
+    args = ap.parse_args(argv)
+    try:
+        data = open(args.file, "rb").read()
+    except OSError as e:
+        print("binowl: %s: 读取失败(%s)" % (args.file, e), file=sys.stderr)
+        return 2
+    print(render(detect_cryptolibs(data)), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

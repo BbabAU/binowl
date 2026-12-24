@@ -76,6 +76,19 @@ def rtype_name(machine, rtype):
     return tbl.get(rtype, prefix + "?%d" % rtype)
 
 
+def _table(data, off, n, entsz, std_size, one):
+    """定长表的一次性解包（等价加速用，2026-12-24，TASK_perf_elf_parity.md）。
+
+    仅当条目大小就是标准大小、且整表都在文件内时，用 iter_unpack 在整表缓冲上逐条产出（格式串 one 与原逐条
+    路径是同一个），返回与逐条 unpack_from 同值同序的列表；其余情况返回 None——调用方须走原逐条路径，
+    让越界时的 struct.error（含报错时机）原样发生。one = 单条记录的完整格式串（如 "<IBBHQQ"）。
+    教训：不能用 "<%dIBBHQQ"——重复数只作用于紧随其后的那一个格式字符，字段会整体错位
+    （当天快慢路径差分 359 例里抓出 42 例不一致，符号表被读空）。"""
+    if n <= 0 or entsz != std_size or off + n * std_size > len(data):
+        return None
+    return list(struct.iter_unpack(one, memoryview(data)[off:off + n * std_size]))
+
+
 def pflags_str(f):
     """ELF p_flags(R=4/W=2/X=1) → readelf 风格 "R" / "RW" / "RW E"（缺位字符不出现，strip 收尾）。
     map/memory 视图与 mcp/tool_map 共用此单一实现（2026-11-30 去冗余：原两处同体重复）。"""
@@ -213,27 +226,40 @@ def parse(path):
         strtab = data[str_sh[3]:str_sh[3] + str_sh[4]]
         entsz = sym_sh[6] or SYM_SZ
         n = sym_sh[4] // entsz
+        # 等价加速（2026-12-24，TASK_perf_elf_parity.md）：定长且整表在文件内 → _table 一次解包；
+        # 否则回原逐条路径（越界时的 struct.error 原样保留）。名字解析与组装只此一处。
+        if is64:
+            one = end + "IBBHQQ"
+            ni, vi, si, ii, xi = 0, 4, 5, 1, 3        # name|info|other|shndx|value|size
+        else:  # Elf32_Sym(16B)：name|value|size|info|other|shndx
+            one = end + "IIIBBH"
+            ni, vi, si, ii, xi = 0, 1, 2, 3, 5
+        raw = _table(data, sym_sh[3], n, entsz, SYM_SZ, one)
+        if raw is None:
+            raw = [struct.unpack_from(one, data, sym_sh[3] + i * entsz) for i in range(n)]
         syms = []
-        for i in range(n):
-            off = sym_sh[3] + i * entsz
-            if is64:
-                (st_name, st_info, _st_other, st_shndx, st_value, st_size) = \
-                    struct.unpack_from(end + "IBBHQQ", data, off)
-            else:  # Elf32_Sym(16B)：name|value|size|info|other|shndx
-                (st_name, st_value, st_size, st_info, _st_other, st_shndx) = \
-                    struct.unpack_from(end + "IIIBBH", data, off)
+        for t in raw:
+            st_name, st_info = t[ni], t[ii]
             nm = ""
             if st_name:
                 e2 = strtab.index(b"\x00", st_name)
                 nm = strtab[st_name:e2].decode("ascii", "replace")
-            syms.append((nm, st_value, st_size,
+            syms.append((nm, t[vi], t[si],
                          ST_BIND.get(st_info >> 4, hex(st_info >> 4)),
                          ST_TYPE.get(st_info & 0xF, hex(st_info & 0xF)),
-                         st_shndx))
+                         t[xi]))
         return syms
 
-    symbols = {"dynsym": parse_symtab(SHT_DYNSYM),
-               "symtab": parse_symtab(SHT_SYMTAB)}
+    _symtab_cache = {}
+
+    def symtab(sh_type):
+        """等价加速（2026-12-24，TASK_perf_elf_parity.md）：同一张符号表一次解析只解一遍——此前「符号」一节
+        解一遍、每个重定位节又各解一遍。parse_symtab 只依赖 sh_type 与文件内容，重复调用结果相同；返回的列表无人改动。"""
+        if sh_type not in _symtab_cache:
+            _symtab_cache[sh_type] = parse_symtab(sh_type)
+        return _symtab_cache[sh_type]
+
+    symbols = {"dynsym": symtab(SHT_DYNSYM), "symtab": symtab(SHT_SYMTAB)}
 
     # ---- 重定位解析（2026-11-09 白银新增）----
     # 路线：节表直查 SHT_RELA(4) 节（.rela.dyn / .rela.plt）
@@ -250,27 +276,39 @@ def parse(path):
             has_add = t == SHT_RELA
             syms = None
             if lk < len(shdrs) and shdrs[lk][1] in (SHT_DYNSYM, SHT_SYMTAB):
-                syms = parse_symtab(shdrs[lk][1])
+                syms = symtab(shdrs[lk][1])     # 同一张符号表一次解析只解一遍（等价加速，见 symtab）
             entsz = es or (RELA_SZ if has_add else REL_SZ)
-            entries = []
-            for j in range(s // entsz):
-                off = o + j * entsz
-                if has_add:
-                    r_offset, r_info, r_addend = struct.unpack_from(end + PTR + PTR + ("q" if is64 else "i"), data, off)
-                else:
-                    r_offset, r_info = struct.unpack_from(end + PTR + PTR, data, off)
-                    r_addend = 0
-                # ELF64：高 32 位=符号序号 低 32 位=类型；ELF32：高 24 位=序号 低 8 位=类型
-                if is64:
-                    sym_idx, rtype = r_info >> 32, r_info & 0xFFFFFFFF
-                else:
-                    sym_idx, rtype = r_info >> 8, r_info & 0xFF
-                sym_nm, sym_val = "", 0
-                if sym_idx and syms is not None and sym_idx < len(syms):
-                    sym_nm, sym_val = syms[sym_idx][0], syms[sym_idx][1]
-                entries.append((r_offset, r_info, rtype,
-                                rtype_name(e_machine, rtype),
-                                sym_idx, sym_nm, sym_val, r_addend))
+            n_ent = s // entsz
+            # 等价加速（2026-12-24，TASK_perf_elf_parity.md）：RELA/REL 定长且整表在文件内 → _table 一次解包
+            # （REL 补 addend=0，与原赋值同值）；否则回原逐条路径，越界时的 struct.error 原样保留。
+            AQ = "q" if is64 else "i"
+            if has_add:
+                raw = _table(data, o, n_ent, entsz, RELA_SZ, end + PTR + PTR + AQ)
+                if raw is None:
+                    raw = [struct.unpack_from(end + PTR + PTR + AQ, data, o + j * entsz) for j in range(n_ent)]
+            else:
+                raw = _table(data, o, n_ent, entsz, REL_SZ, end + PTR + PTR)
+                raw = ([(x, y, 0) for (x, y) in raw] if raw is not None
+                       else [(struct.unpack_from(end + PTR + PTR, data, o + j * entsz) + (0,)) for j in range(n_ent)])
+            S, M = (32, 0xFFFFFFFF) if is64 else (8, 0xFF)
+            _empty = ("", 0)
+
+            class _RNames(dict):
+                """重定位类型名表：缺键时才调用 rtype_name——它是 (e_machine, rtype) 的纯函数，查表结果相同。"""
+                def __missing__(self, t):
+                    v = rtype_name(e_machine, t)
+                    self[t] = v
+                    return v
+
+            # 等价加速（2026-12-24，TASK_perf_elf_parity.md）：逐条循环改表驱动的一次性组装。nmap 的键是
+            # 符号序号（直接作列表下标），不含 0 号——序号 0 与越界都取空，与原判断「sym_idx 非零且未越界才查」同义
+            # （0 号即便在畸形文件里起了名字也不取，原逻辑如此）。当天这里建表偏过一位，被输出快照与测试抓出。
+            rname = _RNames()
+            nmap = {i: (s[0], s[1]) for i, s in enumerate(syms or ()) if i}
+            entries = [(o, i, t, rname[t], si, nv[0], nv[1], ad)
+                       for (o, i, ad) in raw
+                       for si, t in ((i >> S, i & M),)        # ELF64：高 32 位=符号序号 低 32 位=类型；ELF32：高 24 位 / 低 8 位
+                       for nv in (nmap.get(si, _empty),)]
             relocs.append((sections[i][0], o, entries))
         return relocs
 
@@ -375,15 +413,18 @@ def main(argv=None):
             print("\n%s: %d symbols" % (key, len(syms)))
             print("%-30s %-18s %-6s %-8s %-8s %s" %
                   ("Name", "Value", "Size", "Bind", "Type", "Ndx"))
-            shown = 0
+            # 等价加速（2026-12-24，TASK_perf_elf_parity.md）：逐行 print 改先攒后一次输出——字节相同
+            # （N 行各带换行 = 用换行连接再补一个换行）；行格式、跳过与截断规则只此一处
+            out = []
             for (nm, val, sz, bd, ty, ndx) in syms:
                 if not nm and key == "symtab":
                     continue  # symtab 噪音多，跳过匿名 SECTION 符号
-                print("%-30s 0x%016x %-6d %-8s %-8s %s" % (_p(nm) if nm else "<null>", val, sz, bd, ty, ndx))
-                shown += 1
-                if shown >= 12 and key == "symtab":
-                    print("  ... (%d total)" % len(syms))
+                out.append("%-30s 0x%016x %-6d %-8s %-8s %s" % (_p(nm) if nm else "<null>", val, sz, bd, ty, ndx))
+                if len(out) >= 12 and key == "symtab":
+                    out.append("  ... (%d total)" % len(syms))
                     break
+            if out:
+                print("\n".join(out))
         else:
             print("\n%s: (absent)" % key)
 
@@ -393,11 +434,13 @@ def main(argv=None):
               (nm, off, len(ents)))
         print("%-18s %-18s %-21s %s" %
               ("Offset", "Info", "Type", "Sym.Value Sym. Name + Addend"))
-        for (o, info, _tn, tname, si, sn, sv, ad) in ents:
-            if sn:
-                print("%016x  %016x %-21s %016x %s + %d" % (o, info, _p(tname), sv, _p(sn), ad))
-            else:
-                print("%016x  %016x %-21s %x" % (o, info, tname, ad))
+        if ents:   # 等价加速（2026-12-24）：先攒后一次输出，字节相同；两种行格式只此一处
+            # 类型名不过转义：rtype_name 只会产出类型表里的名字或 "%d" 拼出的数字（全是可打印 ASCII），p() 对它是
+            # 恒等——由 tests/test_rtype_render_stable.py 守住。符号名攻击者可控，仍逐个过 _p。
+            # 教训（同日第二段）：这里试过换 f-string，本机实测反而更慢（libLLVM 707 → 1116 ms），已退回百分号写法。
+            print("\n".join([("%016x  %016x %-21s %016x %s + %d" % (o, info, tname, sv, _p(sn), ad)) if sn
+                             else ("%016x  %016x %-21s %x" % (o, info, tname, ad))
+                             for (o, info, _tn, tname, si, sn, sv, ad) in ents]))
 
     # RELR 打包重定位（2026-12-02 M3.3②；readelf 锚点风格双计数行 + 逐地址展开行，
     # Info 列恒 8 = readelf 展开表语义：无符号 RELATIVE）
